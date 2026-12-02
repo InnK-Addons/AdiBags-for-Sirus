@@ -1,59 +1,14 @@
-name: Auto Release
+name: Release
 
 on:
   push:
-    branches:
-      - main
     paths:
-      - 'AdiBags.toc'
+      - '*/*.toc'
+  workflow_dispatch:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    if: github.ref_name == github.event.repository.default_branch
     permissions:
       contents: write
-      
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Extract Version
-        id: get_version
-        run: |
-          VERSION=$(grep -i "^## Version:" AdiBags.toc | sed 's/.*: *//' | tr -d '\r' | xargs | sed 's/^[vV]//')
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-          echo "Found version: $VERSION"
-
-      - name: Check if tag already exists
-        id: check_tag
-        run: |
-          if git ls-remote --tags origin | grep -q "refs/tags/v${{ env.VERSION }}$"; then
-            echo "Tag v${{ env.VERSION }} already exists."
-            echo "EXISTS=true" >> $GITHUB_ENV
-          else
-            echo "Tag v${{ env.VERSION }} does not exist."
-            echo "EXISTS=false" >> $GITHUB_ENV
-          fi
-
-      - name: Create Archive
-        if: env.EXISTS == 'false'
-        run: |
-          mkdir -p release/AdiBags
-          git archive HEAD | tar -x -C release/AdiBags
-          rm -rf release/AdiBags/.github
-          cd release
-          zip -r ../AdiBags-v${{ env.VERSION }}.zip AdiBags
-          # Создаем копию со статичным именем для постоянной ссылки
-          cp ../AdiBags-v${{ env.VERSION }}.zip ../AdiBags-latest.zip
-          cd ..
-
-      - name: Create Release
-        if: env.EXISTS == 'false'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: "v${{ env.VERSION }}"
-          name: "Release v${{ env.VERSION }}"
-          files: |
-            AdiBags-v${{ env.VERSION }}.zip
-            AdiBags-latest.zip
-          generate_release_notes: true
+    uses: InnK-Addons/.github/.github/workflows/addon-release.yml@main
