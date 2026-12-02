@@ -6,8 +6,8 @@ Changelog by Accidev 23th February 2026 #12;
 - Оптимизация (перевод на серверные проверки новых предметов и предметов с таймерами) v1.15
 
 Changelog by Accidev 22th February 2026 #11;
-- Добавлена совместимость с ElvUI https://github.com/accidev/ElvUI-for-Sirus
-- Добавлены интеграции с кнопками сумки ElvUI (Deconstruct, Sell Junk, Sort Bags) https://github.com/accidev/ElvUI_AddOnSkins
+- Добавлена совместимость с ElvUI https://github.com/InnK-Addons/ElvUI-for-Sirus
+- Добавлены интеграции с кнопками сумки ElvUI (Deconstruct, Sell Junk, Sort Bags) https://github.com/InnK-Addons/ElvUI_AddOnSkins
 
 Changelog by Accidev 21th February 2026 #10;
 - Исправил ошибку со скином ElvUI если жать много раз на "Мои сумки", то рекурсивный вызов функции OnCreate приводил к ошибке.
