@@ -298,7 +298,7 @@ function addon:OnEnable()
 		greeted = true
 		self.After(8, function()
 			print(
-				"|cFF00BFFFAdiBags|r |cFFFF4444»|r Спасибо за использование моей адаптации под Sirus. Другие аддоны в: -> |cff9aedff|Hhttp:https://discord.gg/uvRF2AtWzm|h[Discord]|h|r"
+				"|cFF00BFFFAdiBags|r |cFFFF4444»|r Спасибо за использование моей адаптации под Sirus. Другие аддоны в: -> |cff9aedff|Hhttp:https://discord.gg/innk|h[Discord]|h|r"
 			)
 		end)
 	end

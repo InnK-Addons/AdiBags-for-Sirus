@@ -339,7 +339,7 @@ local function CountTextOptions(order)
 	return opts
 end
 
-local DISCORD_URL = "https://discord.gg/uvRF2AtWzm"
+local DISCORD_URL = "https://discord.gg/innk"
 
 StaticPopupDialogs["ADIBAGS_DISCORD_LINK"] = {
 	text = L["AdiBags Discord — select the link and press Ctrl+C to copy."],
