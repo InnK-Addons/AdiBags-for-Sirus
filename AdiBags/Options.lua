@@ -386,19 +386,22 @@ function addon:GetOptions()
 	local function noProfileIO()
 		return not addon.ProfileIO
 	end
-	profiles.args.importexport = {
+	local profileIO = {}
+	profiles.plugins = profiles.plugins or {}
+	profiles.plugins.ProfileIO = profileIO
+	profileIO.importexport = {
 		name = L["Profile import/export"],
 		type = "header",
 		order = 90,
 		hidden = noProfileIO,
 	}
-	profiles.args.importexportdesc = {
+	profileIO.importexportdesc = {
 		name = L["Export the current profile, with every filter and plugin setting, as a text code, or replace it with a code copied from somewhere else."],
 		type = "description",
 		order = 91,
 		hidden = noProfileIO,
 	}
-	profiles.args.export = {
+	profileIO.export = {
 		name = L["Export"],
 		desc = L["Open a window with the code of the current profile."],
 		type = "execute",
@@ -408,7 +411,7 @@ function addon:GetOptions()
 			addon.ProfileIO:ShowExport()
 		end,
 	}
-	profiles.args.import = {
+	profileIO.import = {
 		name = L["Import"],
 		desc = L["Open a window where you can paste a profile code. The current profile is entirely replaced."],
 		type = "execute",
