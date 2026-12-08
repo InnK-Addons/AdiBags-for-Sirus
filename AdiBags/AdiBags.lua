@@ -30,7 +30,7 @@ local UISpecialFrames = _G.UISpecialFrames
 local wipe = _G.wipe
 --GLOBALS>
 
-LibCompat = LibStub:GetLibrary("LibCompat-1.0")
+local LibCompat = LibStub:GetLibrary("LibCompat-1.0")
 
 LibStub("AceAddon-3.0"):NewAddon(addon, addonName, "AceEvent-3.0", "AceBucket-3.0", "AceHook-3.0", "LibCompat-1.0")
 --[===[@debug@

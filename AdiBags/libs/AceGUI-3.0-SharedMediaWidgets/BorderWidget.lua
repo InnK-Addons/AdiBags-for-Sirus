@@ -278,7 +278,7 @@ do
 				check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
 				check:Hide()
 			frame.check = check
-			local text = frame:CreateFontString(nil,"OVERLAY","GameFontWhite")
+			local text = frame:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
 				text:SetPoint("TOPLEFT", check, "TOPRIGHT", 1, 0)
 				text:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 0)
 				text:SetJustifyH("LEFT")

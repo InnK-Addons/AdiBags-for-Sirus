@@ -8,7 +8,7 @@ License: MIT
 ]]
 
 local MAJOR_VERSION = "LibBabble-Inventory-3.0"
-local MINOR_VERSION = 90000 + tonumber(("$Rev: 144 $"):match("%d+"))
+local MINOR_VERSION = 90145
 
 if not LibStub then error(MAJOR_VERSION .. " requires LibStub.") end
 local lib = LibStub("LibBabble-3.0"):New(MAJOR_VERSION, MINOR_VERSION)
@@ -1174,7 +1174,7 @@ elseif GAME_LOCALE == "ruRU" then
 	["Ammo Pouch"] = "Подсумок",
 	Archaeology = "Археология",
 	Armor = "Доспехи",
-	["Armor Enchantment"] = "Чары для оружия",
+	["Armor Enchantment"] = "Чары для доспехов",
 	Arrow = "Стрелы",
 	Axe = "Топор",
 	Back = "Спина",
@@ -1288,7 +1288,7 @@ elseif GAME_LOCALE == "ruRU" then
 	Projectile = "Боеприпасы",
 	Purple = "Фиолетовый",
 	Quest = "Задания",
-	Quiver = "Амуниция",
+	Quiver = "Колчан",
 	Ranged = "Для оружия дальнего боя",
 	Reagent = "Реагенты",
 	Recipe = "Рецепты",
@@ -1329,7 +1329,7 @@ elseif GAME_LOCALE == "ruRU" then
 	Warlock = "Чернокнижник",
 	Warrior = "Воин",
 	Weapon = "Оружие",
-	["Weapon Enchantment"] = "Чары для доспехов",
+	["Weapon Enchantment"] = "Чары для оружия",
 	Wrist = "Запястья",
 	Yellow = "Желтый",
 }

@@ -281,7 +281,7 @@ do
 				check:Hide()
 			frame.check = check
 
-			local text = frame:CreateFontString(nil,"OVERLAY","GameFontWhite")
+			local text = frame:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
 				local font, size = text:GetFont()
 				text:SetFont(font,size,"OUTLINE")
 
