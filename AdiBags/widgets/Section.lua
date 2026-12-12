@@ -479,6 +479,13 @@ local EQUIP_LOCS = {
 	INVTYPE_BAG = 20,
 }
 
+local function CompareNames(idA, idB, nameA, nameB)
+	if nameA == nameB then
+		return idA < idB
+	end
+	return nameA < nameB
+end
+
 local sortingFuncs = {
 
 	default = function(idA, idB, nameA, nameB)
@@ -499,13 +506,11 @@ local sortingFuncs = {
 		elseif levelA ~= levelB then
 			return levelA > levelB
 		else
-			return nameA < nameB
+			return CompareNames(idA, idB, nameA, nameB)
 		end
 	end,
 
-	byName = function(idA, idB, nameA, nameB)
-		return nameA < nameB
-	end,
+	byName = CompareNames,
 
 	byQualityAndLevel = function(idA, idB, nameA, nameB)
 		local _, _, qualityA, levelA = GetItemInfo(idA)
@@ -515,7 +520,7 @@ local sortingFuncs = {
 		elseif levelA ~= levelB then
 			return levelA > levelB
 		else
-			return nameA < nameB
+			return CompareNames(idA, idB, nameA, nameB)
 		end
 	end,
 }
@@ -525,14 +530,16 @@ local currentSortingFunc = sortingFuncs.default
 local itemCompareCache = setmetatable({}, {
 	__index = function(t, key)
 		local idA, idB = strsplit(":", key, 2)
+		idA, idB = tonumber(idA), tonumber(idB)
 		local nameA, nameB = GetItemInfo(idA), GetItemInfo(idB)
 		if nameA and nameB then
 			local result = currentSortingFunc(idA, idB, nameA, nameB)
 			t[key] = result
 			return result
-		else
-			return tonumber(idA) < tonumber(idB)
+		elseif nameA or nameB then
+			return nameA ~= nil
 		end
+		return idA < idB
 	end,
 })
 
@@ -555,10 +562,7 @@ function CompareButtons(a, b)
 			return a:GetCount() > b:GetCount()
 		end
 	elseif not idA and not idB then
-		local famA, famB = a:GetBagFamily(), b:GetBagFamily()
-		if famA and famB and famA ~= famB then
-			return famA < famB
-		end
+		return (a:GetBagFamily() or 0) < (b:GetBagFamily() or 0)
 	end
 	return (idA and 1 or 0) > (idB and 1 or 0)
 end

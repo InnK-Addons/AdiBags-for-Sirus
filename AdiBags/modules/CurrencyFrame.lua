@@ -227,7 +227,7 @@ local function DoUpdate(self)
 end
 
 function mod:Update()
-	if not self.widget or updating then
+	if not self:IsEnabled() or not self.widget or updating then
 		return
 	end
 	updating = true

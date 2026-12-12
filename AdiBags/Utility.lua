@@ -221,6 +221,43 @@ function addon.CanPutItemInContainer(item, container)
 		containerFamily
 end
 
+function addon:CreateWorkQueue(scan, done)
+	local pending, changed = {}, false
+	local frame = CreateFrame("Frame")
+	frame:Hide()
+	frame:SetScript("OnUpdate", function(self)
+		local start = debugprofilestop()
+		for i = 1, 4 do
+			local key, value = next(pending)
+			if not key then
+				break
+			end
+			pending[key] = nil
+			changed = scan(key, value) or changed
+			if debugprofilestop() - start >= 1 then
+				break
+			end
+		end
+		if not next(pending) then
+			self:Hide()
+			if changed and done then
+				changed = false
+				done()
+			end
+		end
+	end)
+	local function Enqueue(key, value)
+		pending[key] = value
+		frame:Show()
+	end
+	local function Cancel()
+		frame:Hide()
+		wipe(pending)
+		changed = false
+	end
+	return Enqueue, Cancel
+end
+
 local itemTooltipHandlers = {}
 
 local function AdiBags_OnTooltipCleared(tt)

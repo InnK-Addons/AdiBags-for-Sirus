@@ -141,7 +141,7 @@ function mod:GetOptions()
 							newSection = value
 						end,
 						validate = function(_, value)
-							return value and value:trim() ~= ""
+							return value and value:trim() ~= "" and not value:find("#", 1, true)
 						end,
 					},
 					category = {
@@ -203,7 +203,7 @@ do
 			return self:SetItemAssoc(input, self.category)
 		end,
 		ValidateName = function(self, info, input)
-			return type(input) == "string" and strtrim(input) ~= ""
+			return type(input) == "string" and strtrim(input) ~= "" and not input:find("#", 1, true)
 		end,
 		GetCategory = function(self)
 			return self.category

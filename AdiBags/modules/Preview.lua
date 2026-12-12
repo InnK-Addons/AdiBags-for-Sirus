@@ -24,7 +24,6 @@ local wipe = _G.wipe
 --GLOBALS>
 
 local GetSlotId = addon.GetSlotId
-local GetDistinctItemID = addon.GetDistinctItemID
 local BAG_INSET = addon.BAG_INSET
 local BANNER_HEIGHT = 16
 
@@ -82,6 +81,16 @@ function previewProto:FilterSlot(slotData)
 	return section, category, filterName, false
 end
 
+local function ReadItemInfo(slotData)
+	local name, _, quality, iLevel, reqLevel, class, subclass, maxStack, equipSlot, texture, vendorPrice =
+		GetItemInfo(slotData.link)
+	slotData.name, slotData.quality, slotData.iLevel, slotData.reqLevel, slotData.class, slotData.subclass, slotData.equipSlot, slotData.texture, slotData.vendorPrice =
+		name, quality, iLevel, reqLevel, class, subclass, equipSlot, texture, vendorPrice
+	slotData.classID, slotData.subclassID = select(6, GetItemInfoInstant(slotData.itemId))
+	slotData.maxStack = maxStack or 1
+	return name
+end
+
 function previewProto:UpdateContent(bag)
 	local added, removed, changed = self.added, self.removed, self.changed
 	local content = self.content[bag]
@@ -106,26 +115,17 @@ function previewProto:UpdateContent(bag)
 			end
 			slotData.isBank = self.previewIsBank
 			local link = entry.link
-			local distinctOld = GetDistinctItemID(slotData.link)
-			local distinctNew = GetDistinctItemID(link)
-			if distinctOld ~= distinctNew then
+			if slotData.link ~= link or not slotData.name then
 				removed[slotData.slotId] = slotData.link
 				slotData.count = entry.count
 				slotData.link = link
 				slotData.itemId = entry.id
-				local name, _, quality, iLevel, reqLevel, class, subclass, maxStack, equipSlot, texture, vendorPrice =
-					GetItemInfo(link)
-				if not name then
+				if not ReadItemInfo(slotData) then
 					self.pendingItems = true
 					if C_Item and C_Item.GetItemInfo then
 						C_Item.GetItemInfo(entry.id, true)
 					end
 				end
-				local classID, subclassID = select(6, GetItemInfoInstant(entry.id))
-				slotData.name, slotData.quality, slotData.iLevel, slotData.reqLevel, slotData.class, slotData.subclass, slotData.equipSlot, slotData.texture, slotData.vendorPrice =
-					name, quality, iLevel, reqLevel, class, subclass, equipSlot, texture, vendorPrice
-				slotData.classID, slotData.subclassID = classID, subclassID
-				slotData.maxStack = maxStack or 1
 				added[slotData.slotId] = slotData
 			elseif slotData.count ~= entry.count then
 				slotData.count = entry.count
@@ -153,13 +153,8 @@ function previewProto:RefreshItemInfo()
 		for slot = 1, content.size do
 			local slotData = content[slot]
 			if slotData and slotData.link and not slotData.name then
-				local name, _, quality, iLevel, reqLevel, class, subclass, maxStack, equipSlot, texture, vendorPrice =
-					GetItemInfo(slotData.link)
-				if name then
-					slotData.name, slotData.quality, slotData.iLevel, slotData.reqLevel, slotData.class, slotData.subclass, slotData.equipSlot, slotData.texture, slotData.vendorPrice =
-						name, quality, iLevel, reqLevel, class, subclass, equipSlot, texture, vendorPrice
-					slotData.maxStack = maxStack or 1
-					self.changed[slotData.slotId] = slotData
+				if ReadItemInfo(slotData) then
+					self.added[slotData.slotId] = slotData
 					dirty = true
 				else
 					stillPending = true
@@ -170,7 +165,7 @@ function previewProto:RefreshItemInfo()
 	self.pendingItems = stillPending
 	if dirty then
 		self:UpdateButtons()
-		self:LayoutSections()
+		self:LayoutSections(-1)
 	end
 	return stillPending
 end
@@ -248,7 +243,7 @@ function previewProto:SetPreviewData(name, realm, section, data)
 	self.previewIsBank = (section == "bank")
 
 	local snapshot = data.snapshot
-	local store = snapshot and (self.previewIsBank and snapshot.bank or snapshot.bags)
+	local store = snapshot and snapshot[section]
 	local order = self.previewIsBank and BANK_ORDER or BAG_ORDER
 	local cc = CrossChar()
 
@@ -280,7 +275,7 @@ function previewProto:SetPreviewData(name, realm, section, data)
 		self.emptyReason = self.previewIsBank and L["The bank is empty"] or L["No data"]
 	end
 
-	local stamp = self.previewIsBank and data.bankSeen or data.lastSeen
+	local stamp = data[self.previewIsBank and "bankSeen" or "lastSeen"]
 	self.Title:SetText(
 		format(
 			"|cff%s%s|r (%s) — %s",
@@ -365,7 +360,6 @@ local function CreatePreviewFrame()
 	frame.EmptyText = empty
 
 	frame:UpdateSkin()
-	frame.Anchor:ApplySettings()
 	frame:SetScale(addon.db.profile.scale)
 
 	addon:SendMessage("AdiBags_PreviewFrameCreated", frame)
@@ -420,6 +414,7 @@ function mod:Open(name, realm, section)
 	end
 	local frame = self:GetFrame()
 	frame:SetScale(addon.db.profile.scale)
+	frame.Anchor:ApplySettings()
 	frame:SetPreviewData(name, realm, section, data)
 	addon:SendMessage("AdiBags_PreviewOpened", frame)
 	frame:Show()
@@ -444,7 +439,10 @@ local menuList = {}
 
 local function BuildSectionItems(entry, indent)
 	local data = entry.data
-	local bankTip = data.bankSeen and nil or L["Log in on this character and visit the bank to store its contents."]
+	local bankTip
+	if not data.bankSeen then
+		bankTip = L["Log in on this character and visit the bank to store its contents."]
+	end
 	local prefix = indent and "  " or ""
 	return {
 		text = prefix .. L["Bags"],

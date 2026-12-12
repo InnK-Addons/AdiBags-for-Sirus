@@ -21,7 +21,7 @@ local wipe = _G.wipe
 
 local mod = addon:NewModule("TooltipInfo", "AceEvent-3.0", "AceHook-3.0")
 mod.uiName = L["Tooltip information"]
-mod.uiDesc = L["Add more information in tooltips related to items in your bags."]
+mod.uiDesc = L["Show item sources in tooltips and additional details in bags."]
 
 function mod:OnInitialize()
 	local legacy = addonName .. "_" .. self.moduleName
@@ -40,17 +40,6 @@ function mod:OnInitialize()
 			appearance = "always",
 		} }
 	)
-end
-
-function mod:OnEnable()
-	if not self.hooked then
-		addon:RegisterItemTooltipHandler(function(tt)
-			if self:IsEnabled() then
-				self:OnTooltipSetItem(tt)
-			end
-		end)
-		self.hooked = true
-	end
 end
 
 function mod:GetOptions()
@@ -105,7 +94,8 @@ local modifierTests = {
 }
 
 local function TestModifier(name)
-	return modifierTests[mod.db.profile[name] or "never"]()
+	local test = modifierTests[mod.db.profile[name]]
+	return test and test()
 end
 
 function addon.TestTooltipModifier(name)
@@ -130,28 +120,41 @@ local DIFFICULTY_SHORT = {
 
 local difficultyParts = {}
 
-function mod:OnTooltipSetItem(tt)
-	local button = tt:GetOwner()
-	if not button then
-		return
+local function AddSource(tt, link)
+	local itemId = link and tonumber(link:match("item:(%d+)"))
+	if GetItemSourceDrops and itemId and TestModifier("source") then
+		local instance, encounter, difficulties = GetItemSourceDrops(itemId)
+		if instance and encounter then
+			local line = format(BOSS_COLOR, strtrim(encounter)) .. " - " .. strtrim(instance)
+			if difficulties and #difficulties > 0 then
+				wipe(difficultyParts)
+				for i = 1, #difficulties do
+					local d = difficulties[i]
+					difficultyParts[i] = DIFFICULTY_SHORT[d] or d
+				end
+				line = line .. " " .. tconcat(difficultyParts, ", ")
+			end
+			tt:AddLine(" ")
+			tt:AddLine(L["Source:"], 1, 1, 1)
+			tt:AddLine(line)
+		end
 	end
-	local bag, slot, container = button.bag, button.slot, button.container
-	if not (bag and slot and container) then
-		return
-	end
+end
 
-	local bagContent = container.content and container.content[bag]
+local function AddBagInfo(tt)
+	local button = tt:GetOwner()
+	if not (button and button.GetStack and button.container and button.container.content) then
+		return
+	end
+	local bag, slot = button.bag, button.slot
+	local bagContent = button.container.content[bag]
 	local slotData = bagContent and bagContent[slot]
 	if not slotData then
 		return
 	end
 
 	local stack = button:GetStack()
-	if stack then
-		button = stack
-	end
-
-	local numLines = tt:NumLines()
+	button = stack or button
 
 	if slotData.link and TestModifier("item") then
 		tt:AddLine(" ")
@@ -187,29 +190,50 @@ function mod:OnTooltipSetItem(tt)
 		tt:AddLine(L["Filtering information"], 1, 1, 1)
 		tt:AddDoubleLine(L["Filter"], button.filterName or "-")
 		local section = button:GetSection()
-		tt:AddDoubleLine(L["Section"], section.name or "-")
-		tt:AddDoubleLine(L["Category"], section.category or "-")
+		tt:AddDoubleLine(L["Section"], section and section.name or "-")
+		tt:AddDoubleLine(L["Category"], section and section.category or "-")
 	end
+end
 
-	if GetItemSourceDrops and slotData.itemId and TestModifier("source") then
-		local instance, encounter, difficulties = GetItemSourceDrops(slotData.itemId)
-		if instance and encounter then
-			local line = format(BOSS_COLOR, strtrim(encounter)) .. " - " .. strtrim(instance)
-			if difficulties and #difficulties > 0 then
-				wipe(difficultyParts)
-				for i = 1, #difficulties do
-					local d = difficulties[i]
-					difficultyParts[i] = DIFFICULTY_SHORT[d] or d
-				end
-				line = line .. " " .. tconcat(difficultyParts, ", ")
-			end
-			tt:AddLine(" ")
-			tt:AddLine(L["Source:"], 1, 1, 1)
-			tt:AddLine(line)
+local function OnItem(tt, link)
+	if not mod:IsEnabled() then
+		return
+	end
+	local lines = tt:NumLines()
+	if tt == GameTooltip then
+		AddBagInfo(tt)
+	end
+	AddSource(tt, link)
+	if tt:NumLines() > lines then
+		tt:Show()
+	end
+end
+
+function mod:OnEnable()
+	if self.hooked then
+		return
+	end
+	self.hooked = true
+	addon:RegisterItemTooltipHandler(OnItem)
+	local shown = {}
+	local function Clear(tt)
+		shown[tt] = nil
+	end
+	local function OnSetItem(tt)
+		local _, link = tt:GetItem()
+		if link and shown[tt] ~= link then
+			shown[tt] = link
+			OnItem(tt, link)
 		end
 	end
-
-	if tt:NumLines() > numLines then
-		tt:Show()
+	for _, name in ipairs({
+		"ItemRefTooltip", "ShoppingTooltip1", "ShoppingTooltip2", "ShoppingTooltip3",
+		"ItemRefShoppingTooltip1", "ItemRefShoppingTooltip2", "ItemRefShoppingTooltip3",
+	}) do
+		local tt = _G[name]
+		if tt then
+			tt:HookScript("OnTooltipCleared", Clear)
+			tt:HookScript("OnTooltipSetItem", OnSetItem)
+		end
 	end
 end

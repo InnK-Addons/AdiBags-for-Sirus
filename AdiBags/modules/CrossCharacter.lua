@@ -28,6 +28,7 @@ local UnitClass = _G.UnitClass
 local GameTooltip = _G.GameTooltip
 local NUM_BAG_SLOTS = _G.NUM_BAG_SLOTS
 local NUM_BANKBAGSLOTS = _G.NUM_BANKBAGSLOTS or 7
+local NUM_BANKGENERIC_SLOTS = _G.NUM_BANKGENERIC_SLOTS
 local BANK_CONTAINER = _G.BANK_CONTAINER or -1
 local KEYRING_CONTAINER = _G.KEYRING_CONTAINER or -2
 local REAGENTBANK_CONTAINER = _G.REAGENTBANK_CONTAINER
@@ -508,11 +509,8 @@ local sortedEntries = {}
 local function CompareEntries(a, b)
 	local aIsCurrent = (a.name == currentPlayer and a.realm == currentRealm)
 	local bIsCurrent = (b.name == currentPlayer and b.realm == currentRealm)
-	if aIsCurrent then
-		return true
-	end
-	if bIsCurrent then
-		return false
+	if aIsCurrent ~= bIsCurrent then
+		return aIsCurrent
 	end
 	if a.realm ~= b.realm then
 		return a.realm < b.realm
@@ -742,6 +740,27 @@ local bankUpdateTimer
 local currencyUpdateTimer
 local bankOpen = false
 
+local function PrepareBankButtons()
+	if not mod:IsEnabled() or not mod.db.profile.saveLayout or not addon.db.profile.bags.Bank then
+		return
+	end
+	local snapshot = EnsureCharDB().snapshot
+	local regular, bank = 0, 0
+	for _, store in ipairs({ snapshot.bags, snapshot.bank }) do
+		for bag, text in pairs(store) do
+			if type(text) == "string" and (addon.BAG_IDS.ALL[bag] or bag == REAGENTBANK_CONTAINER) then
+				local _, count = text:gsub(";", "")
+				if bag == BANK_CONTAINER then
+					bank = math.min(count + 1, NUM_BANKGENERIC_SLOTS)
+				else
+					regular = regular + math.min(count, 98)
+				end
+			end
+		end
+	end
+	addon:PrepareItemButtons(regular + 2, bank)
+end
+
 function mod:OnEnable()
 	currentPlayer = UnitName("player")
 	currentRealm = GetRealmName()
@@ -753,6 +772,7 @@ function mod:OnEnable()
 	self:SaveBagItems()
 	self:SaveCurrencies()
 	EnsureCharDB().lastSeen = time()
+	self:ScheduleTimer(PrepareBankButtons, 0.5)
 
 	self:RegisterBucketEvent("BAG_UPDATE", 0.2, "OnBagUpdate")
 	self:RegisterEvent("PLAYER_MONEY", "OnMoneyUpdate")
@@ -810,8 +830,21 @@ function mod:OnDisable()
 	bankOpen = false
 end
 
-function mod:OnBagUpdate()
-	self:SaveBagItems()
+function mod:OnBagUpdate(bagIds)
+	local bags, bank
+	for bag in pairs(bagIds) do
+		if addon.BAG_IDS.BANK_ALL[bag] then
+			bank = true
+		else
+			bags = true
+		end
+	end
+	if bags then
+		self:SaveBagItems()
+	end
+	if bank then
+		self:OnBankChanged()
+	end
 end
 
 function mod:OnMoneyUpdate()

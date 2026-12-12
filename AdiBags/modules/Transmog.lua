@@ -69,7 +69,7 @@ local function ScheduleRefresh()
 	C_Timer:After(REFRESH_DELAY, function()
 		refreshScheduled = nil
 		FinishCategory(inFlight)
-		addon:SendMessage("AdiBags_UpdateAllButtons")
+		addon:RefreshButtonModule(mod)
 	end)
 end
 
@@ -91,7 +91,7 @@ function FlushSeedQueue()
 	C_Timer:After(SEED_FALLBACK, function()
 		if inFlight == category then
 			FinishCategory(category)
-			addon:SendMessage("AdiBags_UpdateAllButtons")
+			addon:RefreshButtonModule(mod)
 		end
 	end)
 end
@@ -194,7 +194,7 @@ function mod:OnEnable()
 		end)
 		self.hooked = true
 	end
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	addon:RefreshButtonModule(self)
 	UpdateBadgeLayout()
 end
 

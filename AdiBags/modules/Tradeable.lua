@@ -75,7 +75,23 @@ local function ScanTradeSeconds(bag, slot)
 	return nil
 end
 
-local function GetTradeRemaining(bag, slot, allowScan)
+local QueueTradeScan, CancelTradeScans = addon:CreateWorkQueue(function(guid, slotId)
+	local bag, slot = addon.GetBagSlotFromId(slotId)
+	if GetContainerItemGUID(bag, slot) ~= guid then
+		return
+	end
+	local secs = ScanTradeSeconds(bag, slot)
+	cacheBag[guid] = bag
+	if secs and secs > 0 then
+		cache[guid] = GetTime() + secs
+		return true
+	end
+	cache[guid] = false
+end, function()
+	mod:SendMessage("AdiBags_FiltersChanged")
+end)
+
+local function GetTradeRemaining(bag, slot)
 	if not (bag and slot and GetContainerItemGUID) then
 		return nil
 	end
@@ -86,20 +102,16 @@ local function GetTradeRemaining(bag, slot, allowScan)
 	local now = GetTime()
 	local exp = cache[guid]
 	if exp == nil then
-		if not allowScan then
-			return nil
+		if TRADE_PATTERN then
+			QueueTradeScan(guid, addon.GetSlotId(bag, slot))
 		end
-		local secs = ScanTradeSeconds(bag, slot)
-		exp = (secs and secs > 0) and (now + secs) or false
-		cache[guid] = exp
-		cacheBag[guid] = bag
+		return nil
 	end
 	if not exp then
 		return nil
 	end
 	local remaining = exp - now
 	if remaining <= 0 then
-		cache[guid] = false
 		return nil
 	end
 	return remaining
@@ -170,6 +182,7 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+	CancelTradeScans()
 	if self.refreshTimer then
 		self:CancelTimer(self.refreshTimer)
 		self.refreshTimer = nil
@@ -200,14 +213,14 @@ function mod:Refresh()
 	if expired then
 		self:SendMessage("AdiBags_FiltersChanged")
 	end
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	addon:RefreshButtonModule(self)
 end
 
 function mod:Filter(slotData)
 	if not self.db.profile.enabled or slotData.preview then
 		return nil
 	end
-	if GetTradeRemaining(slotData.bag, slotData.slot, true) then
+	if GetTradeRemaining(slotData.bag, slotData.slot) then
 		return TRADEABLE
 	end
 	return nil
@@ -224,7 +237,7 @@ function mod:UpdateButton(event, button)
 	end
 	local text = texts[button]
 
-	local remaining = self.db.profile.showTimer and GetTradeRemaining(button.bag, button.slot, false)
+	local remaining = self.db.profile.enabled and self.db.profile.showTimer and GetTradeRemaining(button.bag, button.slot)
 	if remaining then
 		if not text then
 			text = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")

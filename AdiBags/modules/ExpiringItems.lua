@@ -153,6 +153,7 @@ end
 
 function mod:OnDisable()
 	self:CancelAllTimers()
+	self.resyncTimer = nil
 	timer, timerInterval = nil, nil
 	wipe(watched)
 	for _, text in pairs(texts) do

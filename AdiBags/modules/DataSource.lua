@@ -81,6 +81,7 @@ local FAMILY_ORDER = {
 	0x0100, -- Keyring
 	0x0200, -- Gem Bag
 	0x0400, -- Mining Bag
+	0x100000,
 }
 
 local size = {}

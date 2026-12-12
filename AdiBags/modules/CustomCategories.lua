@@ -96,7 +96,7 @@ end
 
 local function ValidateName(value, currentName)
 	local name = TrimName(value)
-	if name == "" then
+	if name == "" or name:find("#", 1, true) then
 		return L["Enter the name of the new category."]
 	end
 	if name == currentName then

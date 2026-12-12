@@ -482,6 +482,9 @@ end
 function containerProto:LayoutChanged()
 	self.forceLayout = true
 	if self:CanUpdate() then
+		if self.filtersChanged then
+			return self:FiltersChanged()
+		end
 		self:LayoutSections()
 	end
 end
@@ -548,9 +551,9 @@ local function FindBagWithRoom(self, itemFamily)
 			numFree, family = GetContainerNumFreeSlots(bag)
 		end
 		if numFree and numFree > 0 then
-			if band(bag == KEYRING_CONTAINER and 256 or family, itemFamily) ~= 0 then
+			if band(bag == KEYRING_CONTAINER and 256 or family or 0, itemFamily) ~= 0 then
 				return bag
-			elseif not fallback then
+			elseif not fallback and bag ~= KEYRING_CONTAINER and (family or 0) == 0 then
 				fallback = bag
 			end
 		end
@@ -568,7 +571,7 @@ do
 		end
 		wipe(slots)
 		GetContainerFreeSlots(bag, slots)
-		return GetSlotId(bag, slots[1])
+		return slots[1] and GetSlotId(bag, slots[1])
 	end
 end
 
@@ -699,6 +702,33 @@ end
 local GetDistinctItemID = addon.GetDistinctItemID
 local IsValidItemLink = addon.IsValidItemLink
 
+local pendingItems = {}
+local itemInfoFrame = CreateFrame("Frame")
+itemInfoFrame:RegisterCustomEvent("GET_ITEM_INFO_RECEIVED")
+itemInfoFrame:SetScript("OnEvent", function(_, _, itemId, success)
+	local bags = pendingItems[itemId]
+	if bags then
+		pendingItems[itemId] = nil
+		if success then
+			for bag in pairs(bags) do
+				addon:SendMessage("AdiBags_BagUpdated", bag)
+			end
+		end
+	end
+end)
+
+local function WaitForItem(itemId, bag)
+	local bags = pendingItems[itemId]
+	if bags then
+		bags[bag] = true
+	else
+		pendingItems[itemId] = { [bag] = true }
+		if _G.C_Item and _G.C_Item.GetItemInfo and not GetItemInfo(itemId) then
+			_G.C_Item.GetItemInfo(itemId, true)
+		end
+	end
+end
+
 function containerProto:UpdateContent(bag)
 	self:Debug("UpdateContent", bag)
 	local added, removed, changed = self.added, self.removed, self.changed
@@ -745,9 +775,9 @@ function containerProto:UpdateContent(bag)
 					link, count = false, 0
 				end
 
-				local distinctOld = GetDistinctItemID(slotData.link)
-				local distinctNew = isKeystoneLink and itemId or GetDistinctItemID(link)
-				if distinctOld ~= distinctNew then
+				local linkChanged = slotData.link ~= link and GetDistinctItemID(slotData.link) ~= GetDistinctItemID(link)
+				if linkChanged or slotData.bagFamily ~= bagFamily or (link and not slotData.name) then
+					slotData.bagFamily = bagFamily
 					removed[slotData.slotId] = slotData.link
 					slotData.count = count
 					slotData.link = link
@@ -763,6 +793,9 @@ function containerProto:UpdateContent(bag)
 								GetItemInfo(link)
 						end
 						classID, subclassID = select(6, GetItemInfoInstant(itemId or link))
+						if not name and itemId then
+							WaitForItem(itemId, bag)
+						end
 					end
 					slotData.name, slotData.quality, slotData.iLevel, slotData.reqLevel, slotData.class, slotData.subclass, slotData.equipSlot, slotData.texture, slotData.vendorPrice =
 						name, quality, iLevel, reqLevel, class, subclass, equipSlot, texture, vendorPrice
@@ -770,9 +803,17 @@ function containerProto:UpdateContent(bag)
 					slotData.maxStack = maxStack or (link and 1 or 0)
 					added[slotData.slotId] = slotData
 				elseif slotData.count ~= count then
+					local maxStack = slotData.maxStack
+					local fullChanged = (slotData.count == maxStack) ~= (count == maxStack)
 					slotData.count = count
-					changed[slotData.slotId] = slotData
+					if fullChanged and maxStack > 1 and addon.db.profile.virtualStacks.stackable then
+						added[slotData.slotId] = slotData
+					else
+						changed[slotData.slotId] = slotData
+					end
 				end
+			else
+				WaitForItem(itemId, bag)
 			end -- if not itemId or valid link
 		end -- skip empty keyring
 	end
@@ -940,6 +981,14 @@ function containerProto:UpdateReagentSlot()
 	button:FullUpdate()
 end
 
+local function UpdateDirtyStacks(container)
+	for _, stack in pairs(container.stacks) do
+		if stack.dirtyCount then
+			stack:Update()
+		end
+	end
+end
+
 function containerProto:UpdateButtons()
 	self.sweptButtons = nil
 	self:UpdateReagentSlot()
@@ -982,6 +1031,7 @@ function containerProto:UpdateButtons()
 		--@end-debug@]===]
 	end
 
+	UpdateDirtyStacks(self)
 	self:SendMessage("AdiBags_PostContentUpdate", self, added, removed, changed)
 
 	--[===[@debug@
@@ -1011,6 +1061,7 @@ function containerProto:RedispatchAllItems()
 			end
 		end
 		self.sweptButtons = nil
+		UpdateDirtyStacks(self)
 		wipe(swept)
 		self:SendMessage("AdiBags_PostFilter", self)
 		self.filtersChanged = nil

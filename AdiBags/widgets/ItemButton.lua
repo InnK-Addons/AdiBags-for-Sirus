@@ -22,7 +22,6 @@ local GetItemInfoEx = _G.GetItemInfoEx
 local GetItemInfo = _G.GetItemInfo
 local GetItemSetInfo = _G.GetItemSetInfo
 local GetItemQualityColor = _G.GetItemQualityColor
-local GetTime = _G.GetTime
 local InboxFrame = _G.InboxFrame
 local IsInventoryItemLocked = _G.IsInventoryItemLocked
 local ITEM_QUALITY_POOR = _G.ITEM_QUALITY_POOR
@@ -51,7 +50,6 @@ local REAGENTBANK_BAG_IDS = addon.BAG_IDS.REAGENTBANK
 local ITEM_SIZE = addon.ITEM_SIZE
 
 local Masque = LibStub("Masque", true)
-local AceTimer = LibStub("AceTimer-3.0")
 
 local setBadgeData = {}
 local replacementTiers = {}
@@ -104,7 +102,7 @@ local function ScheduleReplacementRetry(itemID)
 			needsUpdate = true
 		end
 		if needsUpdate then
-			addon:SendMessage("AdiBags_UpdateAllButtons")
+			addon:SendMessage("AdiBags_UpdateSetBadges")
 		end
 	end)
 end
@@ -157,58 +155,20 @@ local function ScanReplacementTier(item, itemID)
 	return tier
 end
 
-local REPLACEMENT_SCAN_BUDGET = 10
-local deferredScans = {}
-local deferredScanScheduled
-local scanBudgetFrame, scanBudgetUsed = 0, 0
-
-local function TakeScanBudget()
-	local now = GetTime()
-	if now ~= scanBudgetFrame then
-		scanBudgetFrame, scanBudgetUsed = now, 0
-	end
-	if scanBudgetUsed >= REPLACEMENT_SCAN_BUDGET then
-		return false
-	end
-	scanBudgetUsed = scanBudgetUsed + 1
-	return true
-end
-
-local FlushDeferredScans
-function FlushDeferredScans()
-	deferredScanScheduled = nil
-	for itemID, item in pairs(deferredScans) do
-		if not TakeScanBudget() then
-			break
-		end
-		deferredScans[itemID] = nil
-		ScanReplacementTier(item, itemID)
-	end
-	if next(deferredScans) then
-		deferredScanScheduled = true
-		C_Timer:After(0.02, FlushDeferredScans)
-	end
-	addon:SendMessage("AdiBags_UpdateAllButtons")
-end
+local QueueReplacement = addon:CreateWorkQueue(function(itemID, item)
+	return ScanReplacementTier(item, itemID)
+end, function()
+	addon:SendMessage("AdiBags_UpdateSetBadges")
+end)
 
 local function GetReplacementTier(item, itemID)
 	local tier = replacementTiers[itemID]
 	if tier ~= nil then
 		return tier or nil
 	end
-
-	if not TakeScanBudget() and itemID then
-		if not deferredScans[itemID] then
-			deferredScans[itemID] = item
-			if not deferredScanScheduled then
-				deferredScanScheduled = true
-				C_Timer:After(0.02, FlushDeferredScans)
-			end
-		end
-		return
+	if itemID and not replacementRetryItems[itemID] then
+		QueueReplacement(itemID, item)
 	end
-
-	return ScanReplacementTier(item, itemID)
 end
 
 local function GetSetBadgeData(item, itemID)
@@ -298,7 +258,7 @@ itemInfoFrame:SetScript("OnEvent", function(self, event, itemID, success)
 		replacementTiers[itemID] = nil
 		replacementAttempts[itemID] = nil
 		if success then
-			addon:SendMessage("AdiBags_UpdateAllButtons")
+			addon:SendMessage("AdiBags_UpdateSetBadges")
 		end
 	end
 end)
@@ -368,7 +328,10 @@ function buttonProto:OnCreate()
 	self:UpdateClickRegistration()
 	self:SetScript("OnShow", self.OnShow)
 	self:SetScript("OnHide", self.OnHide)
-	self:SetScript("OnEvent", self.OnEvent)
+	if not self.eventsHooked then
+		self:HookScript("OnEvent", self.OnEvent)
+		self.eventsHooked = true
+	end
 	self:SetWidth(ITEM_SIZE)
 	self:SetHeight(ITEM_SIZE)
 	self:UpdateCountAppearance()
@@ -425,7 +388,7 @@ do
 		orig_OnAcquire(self, container, bag, slot)
 
 		-- 2) only if AddOnSkins is present, retrigger OnCreate hooks
-		if not self.isSkinnedByElvUI and IsAddOnLoaded("ElvUI") then
+		if not self._elvSkinned and not self.isSkinnedByElvUI and IsAddOnLoaded("ElvUI") then
 			-- safely unpack ElvUI (won't error if ElvUI is nil)
 			local E, L, V, P, G = unpack(_G.ElvUI or {})
 			local AS = E and E:GetModule("AddOnSkins", true)
@@ -493,6 +456,21 @@ function addon:AcquireItemButton(container, bag, slot)
 	end
 end
 
+local buttonPools = { "ItemButton", "BankItemButton", "PreviewItemButton" }
+
+function addon:RefreshButtonModule(module)
+	if not module:IsEnabled() then
+		return
+	end
+	for _, name in ipairs(buttonPools) do
+		for button in self:GetPool(name):IterateActiveObjects() do
+			if button:IsVisible() then
+				module:UpdateButton("AdiBags_UpdateButton", button)
+			end
+		end
+	end
+end
+
 function addon:UpdateCountAppearance()
 	for button in containerButtonPool:IterateActiveObjects() do
 		button:UpdateCountAppearance()
@@ -511,6 +489,40 @@ hooksecurefunc(addon, "OnInitialize", function()
 	addon:Debug("Prespawning buttons")
 	containerButtonPool:PreSpawn(100)
 end)
+
+local PrepareButton = addon:CreateWorkQueue(function(index, limit)
+	if InCombatLockdown() or not addon:IsEnabled() then
+		return
+	end
+	if type(index) == "table" then
+		if not index.acquired and not index._elvSkinned and not index.isSkinnedByElvUI then
+			index:OnCreate()
+			index.isSkinnedByElvUI = true
+		end
+		return
+	end
+	local pool = index < 0 and bankButtonPool or containerButtonPool
+	if pool.class.serial < limit then
+		pool:PreSpawn(1)
+	end
+end)
+
+function addon:PrepareItemButtons(regular, bank)
+	local elv = _G.ElvUI and _G.ElvUI[1]
+	if elv and elv.GetModule and elv:GetModule("AddOnSkins", true) then
+		for button in containerButtonPool:IterateHeap() do
+			if not button._elvSkinned and not button.isSkinnedByElvUI then
+				PrepareButton(button, true)
+			end
+		end
+	end
+	for i = buttonClass.serial + 1, regular do
+		PrepareButton(i, regular)
+	end
+	for i = bankButtonClass.serial + 1, bank do
+		PrepareButton(-i, bank)
+	end
+end
 
 --------------------------------------------------------------------------------
 -- Model data
@@ -623,6 +635,7 @@ function buttonProto:OnShow()
 	end
 	self:RegisterEvent("UNIT_QUEST_LOG_CHANGED")
 	self:RegisterMessage("AdiBags_UpdateAllButtons", "Update")
+	self:RegisterMessage("AdiBags_UpdateSetBadges", "UpdateSetBadge")
 	self:RegisterMessage("AdiBags_GlobalLockChanged", "UpdateLock")
 	self:RegisterMessage("AdiBags_UpdateClickRegistration", "UpdateClickRegistration")
 	self:UpdateClickRegistration()
@@ -630,7 +643,13 @@ function buttonProto:OnShow()
 end
 
 function buttonProto:OnHide()
-	self:UnregisterAllEvents()
+	self:UnregisterEvent("BAG_UPDATE_COOLDOWN")
+	self:UnregisterEvent("ITEM_LOCK_CHANGED")
+	self:UnregisterEvent("QUEST_ACCEPTED")
+	if self.UpdateSearch then
+		self:UnregisterEvent("INVENTORY_SEARCH_UPDATE")
+	end
+	self:UnregisterEvent("UNIT_QUEST_LOG_CHANGED")
 	self:UnregisterAllMessages()
 	if self.hasStackSplit and self.hasStackSplit == 1 then
 		StackSplitFrame:Hide()
@@ -722,6 +741,19 @@ function buttonProto:Update()
 		self.Stock:Hide()
 	end
 
+	self:UpdateSetBadge()
+	self:UpdateCount()
+	self:UpdateBorder()
+	self:UpdateCooldown()
+	self:UpdateLock()
+	if self.UpdateSearch then
+		self:UpdateSearch()
+	end
+
+	addon:SendMessage("AdiBags_UpdateButton", self)
+end
+
+function buttonProto:UpdateSetBadge()
 	local setBadge = self.setBadgeText
 	local settings = addon.db.profile.setBadges
 	local badgeType, tier
@@ -759,16 +791,6 @@ function buttonProto:Update()
 	elseif setBadge then
 		setBadge:Hide()
 	end
-
-	self:UpdateCount()
-	self:UpdateBorder()
-	self:UpdateCooldown()
-	self:UpdateLock()
-	if self.UpdateSearch then
-		self:UpdateSearch()
-	end
-
-	addon:SendMessage("AdiBags_UpdateButton", self)
 end
 
 function buttonProto:UpdateCount()
@@ -1045,9 +1067,6 @@ end
 --------------------------------------------------------------------------------
 
 local stackClass, stackProto = addon:NewClass("StackButton", "Frame")
-stackProto.RegisterMessage = AceEvent.RegisterMessage
-stackProto.UnregisterMessage = AceEvent.UnregisterMessage
-stackProto.UnregisterAllMessages = AceEvent.UnregisterAllMessages
 addon:CreatePool(stackClass, "AcquireStackButton")
 
 function stackProto:OnCreate()
@@ -1150,8 +1169,11 @@ function stackProto:UpdateVisibleSlot()
 	return self:SetVisibleSlot(bestUnlockedId or bestLockedId)
 end
 
-function stackProto:ITEM_LOCK_CHANGED()
-	return self:Update()
+function stackProto:ITEM_LOCK_CHANGED(_, bag, slot)
+	local id = GetSlotId(bag, slot)
+	if not id or self.slots[id] then
+		self:Update()
+	end
 end
 
 function stackProto:AddSlot(slotId)
@@ -1159,7 +1181,6 @@ function stackProto:AddSlot(slotId)
 	if not slots[slotId] then
 		slots[slotId] = true
 		self.dirtyCount = true
-		self:Update()
 	end
 end
 
@@ -1168,7 +1189,6 @@ function stackProto:RemoveSlot(slotId)
 	if slots[slotId] then
 		slots[slotId] = nil
 		self.dirtyCount = true
-		self:Update()
 	end
 end
 
@@ -1177,8 +1197,6 @@ function stackProto:IsEmpty()
 end
 
 function stackProto:OnShow()
-	self:RegisterMessage("AdiBags_UpdateAllButtons", "Update")
-	self:RegisterMessage("AdiBags_PostContentUpdate")
 	self:RegisterEvent("ITEM_LOCK_CHANGED")
 	if self.button then
 		self.button:Show()
@@ -1190,8 +1208,7 @@ function stackProto:OnHide()
 	if self.button then
 		self.button:Hide()
 	end
-	self:UnregisterAllEvents()
-	self:UnregisterAllMessages()
+	self:UnregisterEvent("ITEM_LOCK_CHANGED")
 end
 
 function stackProto:OnEvent(event, ...)
@@ -1243,12 +1260,6 @@ function stackProto:UpdateCount()
 	end
 	self.count = count
 	self.dirtyCount = nil
-end
-
-function stackProto:AdiBags_PostContentUpdate()
-	if self.dirtyCount then
-		self:UpdateCount()
-	end
 end
 
 function stackProto:GetItemId()

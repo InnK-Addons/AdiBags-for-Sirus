@@ -113,7 +113,7 @@ end
 
 function mod:OnEnable()
 	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	addon:RefreshButtonModule(self)
 	UpdateBadgeLayout()
 end
 
@@ -207,7 +207,7 @@ local function RefreshCollectionStates()
 	refreshScheduled = true
 	C_Timer:After(0.3, function()
 		refreshScheduled = nil
-		addon:SendMessage("AdiBags_UpdateAllButtons")
+		addon:RefreshButtonModule(mod)
 	end)
 end
 

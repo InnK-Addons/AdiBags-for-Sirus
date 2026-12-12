@@ -360,7 +360,9 @@ end
 function addon:Reconfigure()
 	self.holdYourBreath = true -- prevent tons*$% of useless updates
 	self:Disable()
-	self:Enable()
+	if self.db.profile.enabled then
+		self:Enable()
+	end
 	self.holdYourBreath = nil
 	self:UpdateFilters()
 end
@@ -398,7 +400,7 @@ function addon:UpgradeProfile()
 	-- Convert old "rowWidth"
 	if type(profile.rowWidth) == "number" then
 		local rowWidth = profile.rowWidth
-		profile.rowWidth = { Bank = rowWidth, Backpack = rowWidth }
+		profile.rowWidth = { Bank = rowWidth, Backpack = rowWidth, Preview = rowWidth }
 	end
 
 	-- Convert old "backgroundColors"
@@ -618,8 +620,8 @@ local function QueueBagAction(action, arg)
 	end
 end
 
-hooksecurefunc("OpenAllBags", function(forceOpen)
-	QueueBagAction("OpenAllBags", forceOpen)
+hooksecurefunc("OpenAllBags", function(frame, forceOpen)
+	QueueBagAction("OpenAllBags", frame or forceOpen)
 end)
 
 hooksecurefunc("CloseAllBags", function()
@@ -1005,6 +1007,11 @@ end
 
 function addon:LayoutBags()
 	local scale = self.db.profile.scale
+	local preview = self:GetModule("Preview", true)
+	if preview and preview:IsOpen() then
+		preview.frame:SetScale(scale)
+		preview.frame.Anchor:ApplySettings()
+	end
 	for index, bag in self:IterateBags() do
 		if bag:HasFrame() then
 			bag:GetFrame():SetScale(scale)

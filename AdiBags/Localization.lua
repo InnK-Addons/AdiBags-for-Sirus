@@ -64,8 +64,8 @@ L["PvP color"] = "Цвет PvP"
 L["Add a dropdown menu to bags that allow to hide the sections."] =
 	"Добавить выпадающее меню для сумок, в котором можно настроить отображение секций."
 L["Add association"] = "Добавить объединение"
-L["Add more information in tooltips related to items in your bags."] =
-	"Добавить Дополнительную информацию во всплывающих подсказках, касающихся предметов, в вашей сумке"
+L["Show item sources in tooltips and additional details in bags."] =
+	"Показывать источник добычи в подсказках предметов, а в сумках — дополнительные сведения о предмете и его ячейке."
 L["Adjust the maximum height of the bags, relative to screen size."] =
 	"Регулировка максимальной высоты сумок, относительно размеру экрана."
 L["Adjust the maximum number of items per row."] =
@@ -157,8 +157,10 @@ L["Drop your item there to add it to this section."] =
 L["Enabled"] = "Включен"
 L["ENCHANTING_BAG_TAG"] = "Чры"
 L["ENGINEERING_BAG_TAG"] = "Эн"
-L["Enter a text to search in item names."] =
-	"Введите текст для поиска предмета по названию."
+L["Search by name, type or slot."] = "Название, тип или слот — зелье, t:латы, slot:голова"
+L["Search by item or required level."] = "Уровень предмета — ilvl:200-245 или l:>=232. Требуемый уровень — r:80."
+L["Search by quality, set, tooltip or ID."] = "Качество — q:эпич. Комплект — s:танк. Подсказка — tt:сила. ID — id:6948."
+L["Combine search terms."] = "Примеры — латы & l:>=232, кожа или ткань, броня !щит"
 L["Enter the name, link or itemid of the item to associate with the section. You can also drop an item into this box."] =
 	"Введите название, ссылку или ID предмета, что бы связать ее с секцией. Так же вы можете просто перетащить предмет в окошко."
 L["Enter the name of your custom section"] =
@@ -268,8 +270,8 @@ L["Plugins"] = "Плагины"
 L["Priority"] = "Приоритет"
 L["Provides a LDB data source to be displayed by LDB display addons."] =
 	"Позволяет отображать источник LDB данных другими аддонами для отображения LDB." -- Needs review
-L["Provides a text widget at top of the backpack where you can type (part of) an item name to locate it in your bags."] =
-	"Добавляет виджет сверху окна сумок, с помощью которого, вы можете отыскать вещь, вводя ее название (или его часть) в специальное поле."
+L["Search bags by name, type, slot, quality, level or equipment set."] =
+	"Поиск в сумках, банке и предпросмотре по названию, типу, слоту, качеству, уровню или комплекту. Примеры запросов есть в подсказке поля поиска."
 L['Put any item that can be equipped (including bags) into the "Equipment" section.'] =
 	'Поместить все предметы которые могут быть одеты на персонажа (включая сумки) в секцию "Экипировка"'
 L["Put items categorized as keys in their own section."] =
@@ -583,7 +585,7 @@ L["The import failed and the profile could not be restored. Please reload your i
 L["Profile imported."] = "Профиль импортирован."
 L["%d unknown section(s) were skipped."] = "Пропущено неизвестных разделов: %d."
 -- modules/TooltipInfo.lua
-L["Show source information..."] = "Показать данные об источнике..."
+L["Show source information..."] = "Показывать источник добычи во всех подсказках..."
 L["Source:"] = "Источник:"
 -- OO.lua
 L["Debugging is now enabled."] = "Отладка включена."

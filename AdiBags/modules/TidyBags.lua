@@ -61,7 +61,6 @@ local function ForceUnlock(reason)
 		bag.processing = nil
 		bag:UpdateButton("ForceUnlock")
 	end
-	ClearCursor()
 	if addon:SetGlobalLock(false) then
 		addon:Debug("TidyBags: forced globalLock release -", reason)
 	end
@@ -127,6 +126,7 @@ function mod:OnEnable()
 	addon:HookBagFrameCreation(self, "OnBagFrameCreated")
 
 	self:RegisterMessage("AdiBags_InteractingWindowChanged")
+	self:RegisterMessage("AdiBags_ConfigChanged")
 	self:RegisterBucketMessage("AdiBags_BagUpdated", 0.2)
 	self:RegisterEvent("PLAYER_REGEN_DISABLED", "RefreshAllBags")
 	self:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -141,8 +141,13 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+	DisarmWatchdog()
 	for name, bag in pairs(bags) do
 		bag:HideButton()
+		bag.cached = nil
+	end
+	if AnyBagRunning() then
+		ForceUnlock("OnDisable")
 	end
 end
 
@@ -168,7 +173,19 @@ function mod:GetOptions()
 		addon:GetOptionHandler(self)
 end
 
-function mod:AdiBags_InteractingWindowChanged(event, new)
+function mod:AdiBags_ConfigChanged(event, path)
+	if path == "mode" then
+		self:RefreshAllBags(event)
+	end
+end
+
+function mod:AdiBags_InteractingWindowChanged(event, new, old)
+	if old == "BANKFRAME" and AnyBagRunning() then
+		DisarmWatchdog()
+		ForceUnlock(event)
+	elseif old == "BANKFRAME" or new == "BANKFRAME" then
+		self:RefreshAllBags(event)
+	end
 	if not new then
 		return self:AutomaticTidy(event)
 	end
@@ -233,7 +250,8 @@ function mod:RefreshAllBags(event)
 end
 
 function mod:GlobalLockSafetyCheck(event)
-	if addon.globalLock then
+	if addon.globalLock and AnyBagRunning() then
+		DisarmWatchdog()
 		ForceUnlock(event)
 	end
 end
@@ -290,11 +308,11 @@ function bagProto:HideButton()
 end
 
 function bagProto:UpdateButton(event)
-	if self.button then
+	if self.button and self.button:IsVisible() then
 		--[===[@debug@
 		self:Debug('UpdateButton on', event, self.running and "(running)" or "", 'GetNextMove:', self:GetNextMove())
 		--@end-debug@]===]
-		if not self.running and self:GetNextMove() then
+		if not self.running and self:IsAvailable() and self:GetNextMove() then
 			self.button:Enable()
 		else
 			self.button:Disable()
@@ -307,7 +325,8 @@ function bagProto:IsAvailable()
 end
 
 function bagProto:Tidy()
-	if not self.running and self:IsAvailable() then
+	if not self.running and not addon.globalLock and not InCombatLockdown() and self:IsAvailable() then
+		self.cached = nil
 		self.running = true
 		self:UpdateButton("Tidy")
 		return self:Process()
@@ -342,7 +361,7 @@ end
 
 function bagProto:ProcessInternal()
 	self:Debug("Processing")
-	if not GetCursorInfo() then
+	if self:IsAvailable() and not InCombatLockdown() and not GetCursorInfo() then
 		local fromBag, fromSlot, toBag, toSlot, amount = self:GetNextMove()
 		if fromBag then
 			self:Debug("Trying to move from", fromBag, fromSlot, "to", toBag, toSlot, "amount", amount)
@@ -360,6 +379,7 @@ function bagProto:ProcessInternal()
 		self:Debug("Unlocked all items")
 	end
 	DisarmWatchdog()
+	wipe(self.locked)
 	self.running = nil
 	self:UpdateButton("ProcessInternal")
 	self:Debug("Done")
@@ -447,8 +467,8 @@ function bagProto:FindNextMove()
 			local id = GetContainerItemID(bag, slot)
 			local maxStack = itemMaxStackMemo[id]
 			if maxStack and maxStack > 1 then
-				local _, count = GetContainerItemInfo(bag, slot)
-				if id and count < maxStack then
+				local _, count, locked = GetContainerItemInfo(bag, slot)
+				if count and count < maxStack and not locked then
 					local existingStack = incompleteStacks[id]
 					if existingStack then
 						local toBag, toSlot = GetBagSlotFromId(existingStack)
@@ -476,7 +496,7 @@ function bagProto:FindNextMove()
 				for slot = 1, GetContainerNumSlots(bag) do
 					local id = GetContainerItemID(bag, slot)
 					local itemFamily = itemFamilyMemo[id]
-					if itemFamily and itemFamily ~= 0 then
+					if itemFamily and itemFamily ~= 0 and not select(3, GetContainerItemInfo(bag, slot)) then
 						for family, toBag in pairs(profBags) do
 							if band(family, itemFamily) ~= 0 then
 								wipe(freeSlots)
@@ -488,7 +508,9 @@ function bagProto:FindNextMove()
 									toBag,
 									freeSlots[1]
 								)
-								return bag, slot, toBag, freeSlots[1]
+								if freeSlots[1] then
+									return bag, slot, toBag, freeSlots[1]
+								end
 							end
 						end
 					end
@@ -539,8 +561,8 @@ function bagProto:FindCrossMove(bagList)
 			if id and maxStack and maxStack > 1 then
 				crossPresent[id] = true
 				if not crossStacks[id] then
-					local _, count = GetContainerItemInfo(bag, slot)
-					if count and count < maxStack then
+					local _, count, locked = GetContainerItemInfo(bag, slot)
+					if count and count < maxStack and not locked then
 						crossStacks[id] = GetSlotId(bag, slot)
 					end
 				end
@@ -566,10 +588,10 @@ function bagProto:FindCrossMove(bagList)
 			local target = id and crossStacks[id]
 			if target then
 				local toBag, toSlot = GetBagSlotFromId(target)
-				local _, count = GetContainerItemInfo(bag, slot)
+				local _, count, locked = GetContainerItemInfo(bag, slot)
 				local _, toCount = GetContainerItemInfo(toBag, toSlot)
 				local room = (itemMaxStackMemo[id] or 0) - (toCount or 0)
-				if count and room > 0 then
+				if count and not locked and room > 0 then
 					self:Debug("FindCrossMove: top up", bag, slot, "->", toBag, toSlot)
 					return bag, slot, toBag, toSlot, PartialAmount(count, room)
 				end
@@ -581,7 +603,7 @@ function bagProto:FindCrossMove(bagList)
 	for i, bag in ipairs(crossBags) do
 		for slot = 1, GetContainerNumSlots(bag) do
 			local id = GetContainerItemID(bag, slot)
-			if id and crossPresent[id] then
+			if id and crossPresent[id] and not select(3, GetContainerItemInfo(bag, slot)) then
 				local toBag, toSlot = self:FindFreeSlot(bagList, id)
 				if toBag then
 					self:Debug("FindCrossMove: relocate", bag, slot, "->", toBag, toSlot)

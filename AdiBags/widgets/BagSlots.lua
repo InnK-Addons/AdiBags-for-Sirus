@@ -82,7 +82,7 @@ do
 	end
 
 	local function FindSlotForItem(bags, itemId, itemCount)
-		local itemFamily = addon.GetItemFamily(itemId)
+		local itemFamily = addon.GetItemFamily(itemId) or 0
 		local maxStack = select(8, GetItemInfo(itemId)) or 1
 		addon:Debug(
 			"FindSlotForItem",
@@ -99,13 +99,9 @@ do
 		)
 		local bestBag, bestSlot, bestScore
 		for i, bag in pairs(bags) do
-			if bag == KEYRING_CONTAINER and itemFamily ~= 256 then
-				addon:Debug("Skipping bag", bag, "(keyring): itemFamily is not 256")
-			else
-				local scoreBonus = band(
-					bag == KEYRING_CONTAINER and 256 or select(2, GetContainerNumFreeSlots(bag)) or 0,
-					itemFamily
-				) ~= 0 and maxStack or 0
+			local family = bag == KEYRING_CONTAINER and 256 or select(2, GetContainerNumFreeSlots(bag))
+			if family == 0 or (family and band(family, itemFamily) ~= 0) then
+				local scoreBonus = family ~= 0 and maxStack or 0
 				for slot = 1, GetContainerNumSlots(bag) do
 					local texture, slotCount, locked = GetContainerItemInfo(bag, slot)
 					if not locked and (not texture or GetContainerItemID(bag, slot) == itemId) then
@@ -143,12 +139,16 @@ do
 	end
 
 	function swapFrame:ProcessInner()
+		if InCombatLockdown() or not addon:IsEnabled()
+			or (addon.BAG_IDS.BANK[currentBag] and addon:GetInteractingWindow() ~= "BANKFRAME") then
+			return self:Done()
+		end
 		if not CursorHasItem() then
 			while currentSlot < numSlots do
 				currentSlot = currentSlot + 1
 				local itemId = GetContainerItemID(currentBag, currentSlot)
-				if itemId then
-					local _, count = GetContainerItemInfo(currentBag, currentSlot)
+				local _, count, isLocked = GetContainerItemInfo(currentBag, currentSlot)
+				if itemId and not isLocked then
 					PickupContainerItem(currentBag, currentSlot)
 					if CursorHasItem() then
 						locked[currentBag] = true
@@ -174,7 +174,7 @@ do
 		if not ok then
 			self:Done()
 			geterrorhandler()(msg)
-		else
+		elseif currentBag ~= nil then
 			timeout = 2
 			self:Show()
 		end
@@ -439,10 +439,20 @@ function bankButtonProto:PLAYERBANKSLOTS_CHANGED(event, bankSlot)
 	end
 end
 
+function bankButtonProto:OnEvent(event, ...)
+	if event == "PLAYERBANKSLOTS_CHANGED" then
+		self:PLAYERBANKSLOTS_CHANGED(event, ...)
+	elseif event == "PLAYERBANKBAGSLOTS_CHANGED" or event == "PLAYER_MONEY" then
+		self:UpdateStatus()
+	else
+		bagButtonProto.OnEvent(self, event, ...)
+	end
+end
+
 function bankButtonProto:OnShow()
 	self:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
-	self:RegisterEvent("PLAYERBANKBAGSLOTS_CHANGED", "UpdateStatus")
-	self:RegisterEvent("PLAYER_MONEY", "UpdateStatus")
+	self:RegisterEvent("PLAYERBANKBAGSLOTS_CHANGED")
+	self:RegisterEvent("PLAYER_MONEY")
 	bagButtonProto.OnShow(self)
 end
 

@@ -95,7 +95,7 @@ local function ValidateShape(values, defaults, depth)
 		end
 		if expected ~= nil then
 			local isTable = (type(v) == "table")
-			if (type(expected) == "table") ~= isTable then
+			if type(expected) ~= type(v) then
 				return false
 			end
 			if isTable and not ValidateShape(v, expected, depth + 1) then
