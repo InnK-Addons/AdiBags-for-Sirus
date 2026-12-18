@@ -283,7 +283,8 @@ local function CanStoreInReagentBank(bag, slot)
 	if addon:GetInteractingWindow() ~= "BANKFRAME" then
 		return false
 	end
-	if (GetContainerNumSlots(REAGENTBANK_CONTAINER) or 0) == 0 then
+	local numSlots = GetContainerNumSlots(REAGENTBANK_CONTAINER) or 0
+	if numSlots == 0 then
 		return false
 	end
 	local itemId = GetContainerItemID(bag, slot)
@@ -291,31 +292,52 @@ local function CanStoreInReagentBank(bag, slot)
 		return false
 	end
 	local guid = GetContainerItemGUID and GetContainerItemGUID(bag, slot)
-	if not guid then
+	if not guid or not _G.IsItemLockedByGUID then
 		return false
 	end
-	if not _G.IsItemLockedByGUID or _G.IsItemLockedByGUID(guid) then
-		return false
-	end
-	if select(3, GetContainerItemInfo(bag, slot)) then
-		return false
+	local _, count, locked = GetContainerItemInfo(bag, slot)
+	if locked or _G.IsItemLockedByGUID(guid) then
+		return false, true
 	end
 	wipe(reagentFreeSlots)
 	GetContainerFreeSlots(REAGENTBANK_CONTAINER, reagentFreeSlots)
-	return reagentFreeSlots[1] ~= nil
+	if reagentFreeSlots[1] then
+		return true
+	end
+	local maxStack = select(8, GetItemInfo(itemId))
+	if maxStack and maxStack > 1 and count then
+		for i = 1, numSlots do
+			if GetContainerItemID(REAGENTBANK_CONTAINER, i) == itemId then
+				local _, stored = GetContainerItemInfo(REAGENTBANK_CONTAINER, i)
+				if stored then
+					count = count - (maxStack - stored)
+					if count <= 0 then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
 end
 addon.CanStoreInReagentBank = CanStoreInReagentBank
 
-local function ItemButton_PreClick(self, button)
+local function ItemButton_OnClick(self, button, ...)
 	if
 		button == "RightButton"
 		and not _G.IsModifiedClick()
 		and not _G.CursorHasItem()
 		and not _G.SpellIsTargeting()
-		and CanStoreInReagentBank(self.bag, self.slot)
 	then
-		_G.UseContainerItem(self.bag, self.slot, nil, true)
+		local canStore, pending = CanStoreInReagentBank(self.bag, self.slot)
+		if canStore then
+			_G.UseContainerItem(self.bag, self.slot, nil, true)
+			return
+		elseif pending then
+			return
+		end
 	end
+	return self.containerOnClick(self, button, ...)
 end
 
 function buttonProto:OnCreate()
@@ -323,7 +345,10 @@ function buttonProto:OnCreate()
 	for i, childName in pairs(childrenNames) do
 		self[childName] = _G[name .. childName]
 	end
-	self:SetScript("PreClick", ItemButton_PreClick)
+	if self.class == buttonClass and not self.containerOnClick then
+		self.containerOnClick = self:GetScript("OnClick")
+		self:SetScript("OnClick", ItemButton_OnClick)
+	end
 	self:RegisterForDrag("LeftButton")
 	self:UpdateClickRegistration()
 	self:SetScript("OnShow", self.OnShow)
@@ -1126,6 +1151,7 @@ local function GetSlotTimeLeft(bag, slot)
 		return timeLeft
 	end
 end
+addon.GetSlotTimeLeft = GetSlotTimeLeft
 
 local function IsBetterSlot(newTime, newCount, oldTime, oldCount)
 	if newTime and oldTime then

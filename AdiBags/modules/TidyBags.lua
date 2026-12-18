@@ -31,6 +31,7 @@ local wipe = _G.wipe
 
 local GetSlotId = addon.GetSlotId
 local GetBagSlotFromId = addon.GetBagSlotFromId
+local GetSlotTimeLeft = addon.GetSlotTimeLeft
 
 local mod = addon:NewModule("TidyBags", "AceEvent-3.0", "AceBucket-3.0")
 mod.uiName = L["Tidy bags"]
@@ -56,6 +57,7 @@ end
 local function ForceUnlock(reason)
 	for _, bag in pairs(bags) do
 		wipe(bag.locked)
+		bag.expectedCount = nil
 		bag.running = nil
 		bag.cached = nil
 		bag.processing = nil
@@ -359,14 +361,27 @@ function bagProto:PickupItem(bag, slot, expectedCursorInfo, amount)
 	end
 end
 
+function bagProto:LastMoveCompleted()
+	local expected = self.expectedCount
+	if not expected then
+		return true
+	end
+	self.expectedCount = nil
+	local _, count = GetContainerItemInfo(self[3], self[4])
+	return count == expected
+end
+
 function bagProto:ProcessInternal()
 	self:Debug("Processing")
-	if self:IsAvailable() and not InCombatLockdown() and not GetCursorInfo() then
+	if self:IsAvailable() and not InCombatLockdown() and not GetCursorInfo() and self:LastMoveCompleted() then
 		local fromBag, fromSlot, toBag, toSlot, amount = self:GetNextMove()
 		if fromBag then
 			self:Debug("Trying to move from", fromBag, fromSlot, "to", toBag, toSlot, "amount", amount)
+			local _, fromCount = GetContainerItemInfo(fromBag, fromSlot)
+			local _, toCount = GetContainerItemInfo(toBag, toSlot)
 			if self:PickupItem(fromBag, fromSlot, "item", amount) then
 				if self:PickupItem(toBag, toSlot, nil) then
+					self.expectedCount = (toCount or 0) + (amount or fromCount or 1)
 					self:Debug("Moved", fromBag, fromSlot, "to", toBag, toSlot)
 					return
 				end
@@ -380,6 +395,7 @@ function bagProto:ProcessInternal()
 	end
 	DisarmWatchdog()
 	wipe(self.locked)
+	self.expectedCount = nil
 	self.running = nil
 	self:UpdateButton("ProcessInternal")
 	self:Debug("Done")
@@ -431,6 +447,11 @@ local bagList = {}
 local freeSlots = {}
 local profBags = {}
 
+local function StackKey(id, bag, slot)
+	local remaining = GetSlotTimeLeft(bag, slot)
+	return remaining and (id .. ":" .. remaining) or id
+end
+
 local function PartialAmount(count, room)
 	if not count or not room or room <= 0 then
 		return nil
@@ -469,7 +490,8 @@ function bagProto:FindNextMove()
 			if maxStack and maxStack > 1 then
 				local _, count, locked = GetContainerItemInfo(bag, slot)
 				if count and count < maxStack and not locked then
-					local existingStack = incompleteStacks[id]
+					local key = StackKey(id, bag, slot)
+					local existingStack = incompleteStacks[key]
 					if existingStack then
 						local toBag, toSlot = GetBagSlotFromId(existingStack)
 						local _, toCount = GetContainerItemInfo(toBag, toSlot)
@@ -481,7 +503,7 @@ function bagProto:FindNextMove()
 							return toBag, toSlot, bag, slot, PartialAmount(toCount, maxStack - count)
 						end
 					else
-						incompleteStacks[id] = GetSlotId(bag, slot)
+						incompleteStacks[key] = GetSlotId(bag, slot)
 					end
 				end
 			end
@@ -560,11 +582,10 @@ function bagProto:FindCrossMove(bagList)
 			local maxStack = itemMaxStackMemo[id]
 			if id and maxStack and maxStack > 1 then
 				crossPresent[id] = true
-				if not crossStacks[id] then
-					local _, count, locked = GetContainerItemInfo(bag, slot)
-					if count and count < maxStack and not locked then
-						crossStacks[id] = GetSlotId(bag, slot)
-					end
+				local _, count, locked = GetContainerItemInfo(bag, slot)
+				if count and count < maxStack and not locked then
+					local key = StackKey(id, bag, slot)
+					crossStacks[key] = crossStacks[key] or GetSlotId(bag, slot)
 				end
 			end
 		end
@@ -585,7 +606,7 @@ function bagProto:FindCrossMove(bagList)
 	for i, bag in ipairs(crossBags) do
 		for slot = 1, GetContainerNumSlots(bag) do
 			local id = GetContainerItemID(bag, slot)
-			local target = id and crossStacks[id]
+			local target = crossPresent[id] and crossStacks[StackKey(id, bag, slot)]
 			if target then
 				local toBag, toSlot = GetBagSlotFromId(target)
 				local _, count, locked = GetContainerItemInfo(bag, slot)
