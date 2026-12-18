@@ -322,22 +322,39 @@ local function CanStoreInReagentBank(bag, slot)
 end
 addon.CanStoreInReagentBank = CanStoreInReagentBank
 
-local function ItemButton_OnClick(self, button, ...)
-	if
-		button == "RightButton"
-		and not _G.IsModifiedClick()
-		and not _G.CursorHasItem()
-		and not _G.SpellIsTargeting()
-	then
+local function CanDepositOnClick(self)
+	return addon.atBank and not blockInboxRightClick and self:IsEnabled()
+		and not _G.IsModifiedClick() and not _G.CursorHasItem() and not _G.SpellIsTargeting()
+end
+
+local function ItemButton_OnMouseDown(self, button)
+	if button ~= "RightButton" then return end
+	local guid
+	if CanDepositOnClick(self) then
 		local canStore, pending = CanStoreInReagentBank(self.bag, self.slot)
 		if canStore then
-			_G.UseContainerItem(self.bag, self.slot, nil, true)
-			return
+			guid = GetContainerItemGUID(self.bag, self.slot)
 		elseif pending then
-			return
+			guid = false
 		end
 	end
-	return self.containerOnClick(self, button, ...)
+	if guid ~= self.depositGUID then
+		self.depositGUID = guid
+		self:UpdateClickRegistration()
+	end
+end
+
+local function ItemButton_OnMouseUp(self, button)
+	if button ~= "RightButton" or self.depositGUID == nil then return end
+	local guid = self.depositGUID
+	self.depositGUID = nil
+	C_Timer:After(0, function() self:UpdateClickRegistration() end)
+	if guid and self:IsMouseOver() and CanDepositOnClick(self)
+		and GetContainerItemGUID(self.bag, self.slot) == guid
+		and CanStoreInReagentBank(self.bag, self.slot)
+	then
+		_G.UseContainerItem(self.bag, self.slot, nil, true)
+	end
 end
 
 function buttonProto:OnCreate()
@@ -345,16 +362,16 @@ function buttonProto:OnCreate()
 	for i, childName in pairs(childrenNames) do
 		self[childName] = _G[name .. childName]
 	end
-	if self.class == buttonClass and not self.containerOnClick then
-		self.containerOnClick = self:GetScript("OnClick")
-		self:SetScript("OnClick", ItemButton_OnClick)
-	end
 	self:RegisterForDrag("LeftButton")
 	self:UpdateClickRegistration()
 	self:SetScript("OnShow", self.OnShow)
 	self:SetScript("OnHide", self.OnHide)
 	if not self.eventsHooked then
 		self:HookScript("OnEvent", self.OnEvent)
+		if self.class == buttonClass then
+			self:HookScript("OnMouseDown", ItemButton_OnMouseDown)
+			self:HookScript("OnMouseUp", ItemButton_OnMouseUp)
+		end
 		self.eventsHooked = true
 	end
 	self:SetWidth(ITEM_SIZE)
@@ -644,7 +661,7 @@ end
 --------------------------------------------------------------------------------
 
 function buttonProto:UpdateClickRegistration()
-	if blockInboxRightClick then
+	if blockInboxRightClick or self.depositGUID ~= nil then
 		self:RegisterForClicks("LeftButtonUp")
 	else
 		self:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -668,6 +685,7 @@ function buttonProto:OnShow()
 end
 
 function buttonProto:OnHide()
+	self.depositGUID = nil
 	self:UnregisterEvent("BAG_UPDATE_COOLDOWN")
 	self:UnregisterEvent("ITEM_LOCK_CHANGED")
 	self:UnregisterEvent("QUEST_ACCEPTED")
