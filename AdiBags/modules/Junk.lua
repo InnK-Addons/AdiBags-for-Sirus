@@ -1,18 +1,20 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
 local _G = _G
-local ClearCursor = _G.ClearCursor
 local CursorHasItem = _G.CursorHasItem
 local DeleteCursorItem = _G.DeleteCursorItem
 local format = _G.format
+local GetContainerItemGUID = _G.GetContainerItemGUID
 local GetContainerItemID = _G.GetContainerItemID
 local GetContainerItemInfo = _G.GetContainerItemInfo
 local GetContainerItemLink = _G.GetContainerItemLink
 local GetContainerNumSlots = _G.GetContainerNumSlots
 local GetCursorInfo = _G.GetCursorInfo
 local GetItemInfo = _G.GetItemInfo
+local IsItemLockedByGUID = _G.IsItemLockedByGUID
 local ITEM_QUALITY_POOR = _G.ITEM_QUALITY_POOR
 local ITEM_QUALITY_UNCOMMON = _G.ITEM_QUALITY_UNCOMMON
 local ipairs = _G.ipairs
@@ -29,7 +31,7 @@ local wipe = _G.wipe
 
 local JUNK = addon.BI["Junk"]
 
-local mod = addon:RegisterFilter("Junk", 85, "AceEvent-3.0", "AceHook-3.0")
+local mod = addon:RegisterFilter("Junk", 85)
 mod.uiName = JUNK
 mod.uiDesc = L['Put items of poor quality or labeled as junk in the "Junk" section.']
 
@@ -61,8 +63,8 @@ end
 
 function mod:OnEnable()
 	prefs = self.db.profile
-	self:RegisterMessage("AdiBags_OverrideFilter")
-	self:Hook(addon, "IsJunk")
+	if self.BindScrap then self:BindScrap() end
+	self:Listen("AdiBags_OverrideFilter", "AdiBags_OverrideFilter")
 	wipe(cache)
 
 	addon.filterProto.OnEnable(self)
@@ -136,7 +138,7 @@ end
 
 function mod:Update()
 	wipe(cache)
-	self:SendMessage("AdiBags_FiltersChanged")
+	self:Emit("AdiBags_FiltersChanged")
 	local acr = LibStub("AceConfigRegistry-3.0", true)
 	if acr then
 		acr:NotifyChange(addonName)
@@ -145,17 +147,38 @@ end
 
 -- Shift+click on the "Vendor / Delete Grays" button of ElvUI_AddOnSkins
 
+local function MerchantState()
+	local frame = _G.MerchantFrame
+	if not frame or not frame:IsShown() then return false end
+	if frame.selectedTab == 1 then return _G.UnitGUID("npc") end
+end
+
+local function ReadIncluded(bag, slot, merchant)
+	local id = GetContainerItemID(bag, slot)
+	if not id or not prefs.include[id] or prefs.exclude[id] then return end
+	local _, count, locked = GetContainerItemInfo(bag, slot)
+	if locked or not count or count < 1 then return end
+	local guid, link = GetContainerItemGUID(bag, slot), GetContainerItemLink(bag, slot)
+	if not link or not guid or guid == "" or guid == 0 or IsItemLockedByGUID(guid) then return end
+	local _, _, quality, _, _, _, _, _, _, _, price = GetItemInfo(link)
+	if not quality or quality <= ITEM_QUALITY_POOR or merchant and (not price or price < 0) then return end
+	return guid, id, link, count, price
+end
+
 function mod:GetIncludedSlots()
-	local slots = {}
+	local slots, merchant = {}, MerchantState()
+	if merchant == nil then return slots end
 	for bag = 0, NUM_BAG_SLOTS do
 		for slot = 1, GetContainerNumSlots(bag) do
-			local itemId = GetContainerItemID(bag, slot)
-			if itemId and prefs.include[itemId] and select(3, GetItemInfo(itemId)) ~= ITEM_QUALITY_POOR then
-				slots[#slots + 1] = { bag = bag, slot = slot, itemId = itemId }
+			local guid, id, link, count, price = ReadIncluded(bag, slot, merchant)
+			if guid then
+				slots[#slots + 1] = {
+					bag = bag, slot = slot, guid = guid, itemId = id, link = link, count = count, price = price
+				}
 			end
 		end
 	end
-	return slots
+	return slots, merchant
 end
 
 function mod:GetShiftClickHint()
@@ -165,27 +188,26 @@ function mod:GetShiftClickHint()
 end
 
 function mod:HandleShiftClick()
-	if not (self:IsEnabled() and prefs.shiftClick) or CursorHasItem() then
-		return false
-	end
-	local atMerchant = _G.MerchantFrame and _G.MerchantFrame:IsShown()
-	for _, s in ipairs(self:GetIncludedSlots()) do
-		local _, count, locked = GetContainerItemInfo(s.bag, s.slot)
-		local link = GetContainerItemLink(s.bag, s.slot)
-		if not locked and link then
-			if atMerchant and (select(11, GetItemInfo(s.itemId)) or 0) > 0 then
-				UseContainerItem(s.bag, s.slot)
-				print(format("|cffa335eeAdiBags|r: " .. L["sold %s x%d"], link, count))
-			else
-				PickupContainerItem(s.bag, s.slot)
-				local kind, cursorId = GetCursorInfo()
-				if kind == "item" and cursorId == s.itemId then
-					DeleteCursorItem()
-					print(format("|cffa335eeAdiBags|r: " .. L["deleted %s x%d"], link, count))
-				else
-					ClearCursor()
-				end
+	if not (self:IsEnabled() and prefs.shiftClick) or GetCursorInfo() or CursorHasItem() then return false end
+	local slots, merchant = self:GetIncludedSlots()
+	for _, s in ipairs(slots) do
+		if GetCursorInfo() or CursorHasItem() or MerchantState() ~= merchant then break end
+		local guid, id, link, count, price = ReadIncluded(s.bag, s.slot, merchant)
+		if guid ~= s.guid or id ~= s.itemId or link ~= s.link or count ~= s.count or price ~= s.price then break end
+		if merchant and price > 0 then
+			UseContainerItem(s.bag, s.slot)
+			print(format("|cffa335eeAdiBags|r: " .. L["sold %s x%d"], link, count))
+		else
+			PickupContainerItem(s.bag, s.slot)
+			local kind, cursorId, cursorLink = GetCursorInfo()
+			if kind ~= "item" or cursorId ~= id or cursorLink ~= link or GetContainerItemGUID(s.bag, s.slot) ~= guid then break end
+			if MerchantState() ~= merchant or select(2, GetContainerItemInfo(s.bag, s.slot)) ~= count then
+				_G.ClearCursor()
+				break
 			end
+			DeleteCursorItem()
+			if GetCursorInfo() or CursorHasItem() then break end
+			print(format("|cffa335eeAdiBags|r: " .. L["deleted %s x%d"], link, count))
 		end
 	end
 	return true
@@ -268,18 +290,22 @@ if Scrap and type(Scrap.IsJunk) == "function" then
 		return (force or prefs.sources.Scrap) and Scrap:IsJunk(itemId)
 	end
 
-	Scrap:HookScript("OnReceiveDrag", function()
-		if prefs.sources.Scrap then
-			wipe(cache)
-			addon:SendMessage("AdiBags_FiltersChanged")
-		end
-	end)
+	function mod:BindScrap()
+		if not (Scrap.HasScript and Scrap:HasScript("OnReceiveDrag")) then return end
+		self:HookScript(Scrap, "OnReceiveDrag", function()
+			if prefs.sources.Scrap then
+				wipe(cache)
+				self:Emit("AdiBags_FiltersChanged")
+			end
+		end)
+	end
 
 	sourceList.Scrap = "Scrap"
 elseif BrainDead then
 	-- BrainDead support
 
-	local SellJunk = BrainDead:GetModule("SellJunk")
+	local SellJunk = BrainDead:GetModule("SellJunk", true)
+	if not SellJunk then return end
 
 	function mod:ExtendedCheckItem(itemId, force)
 		return (force or prefs.sources.BrainDead) and SellJunk.db.profile.items[itemId]

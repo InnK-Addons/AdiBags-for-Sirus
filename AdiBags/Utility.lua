@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -131,15 +132,35 @@ end
 -- Item link checking
 --------------------------------------------------------------------------------
 
-function addon.IsValidItemLink(link)
+function addon.GetItemIdFromLink(link)
 	if type(link) == "string" then
-		if strmatch(link, "keystone:") then
-			return true
-		end
-		if strmatch(link, "item:[-:%d]+") and not strmatch(link, "item:%d+:0:0:0:0:0:0:0:0:0") then
-			return true
-		end
+		local id = strmatch(link, "item:(%d+)") or strmatch(link, "keystone:(%d+)")
+		return tonumber(id)
 	end
+end
+
+function addon.IsValidItemLink(link)
+	local id = addon.GetItemIdFromLink(link)
+	return id and id > 0
+end
+
+function addon.ReadItemInfo(slotData)
+	local link, id = slotData.link, slotData.itemId
+	local name, _, quality, level, req, class, subclass, maxStack, equipSlot, texture, price
+	local classID, subclassID
+	if link then
+		name, _, quality, level, req, class, subclass, maxStack, equipSlot, texture, price =
+			GetItemInfo(link:find("keystone:", 1, true) and id or link)
+		local _, _, _, _, icon, itemClass, itemSubclass = GetItemInfoInstant(id or link)
+		classID, subclassID = itemClass, itemSubclass
+		texture = texture or icon or [[Interface\Icons\INV_Misc_QuestionMark]]
+	end
+	slotData.name, slotData.quality, slotData.iLevel, slotData.reqLevel = name, quality, level, req
+	slotData.class, slotData.subclass, slotData.equipSlot = class, subclass, equipSlot
+	slotData.texture, slotData.vendorPrice = texture, price
+	slotData.classID, slotData.subclassID = classID, subclassID
+	slotData.maxStack = maxStack or (link and 1 or 0)
+	return name
 end
 
 --------------------------------------------------------------------------------
@@ -147,22 +168,17 @@ end
 --------------------------------------------------------------------------------
 
 local function __GetDistinctItemID(link)
-	if not link or not addon.IsValidItemLink(link) then
+	if not link or not link:find("item:", 1, true) then
 		return nil, true
 	end
-	local id, enchant, gem1, gem2, gem3, gem4, suffix =
-		strmatch(link, "item:(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+):%-?%d+:%-?%d+")
-	id = tonumber(id)
-	if not id then
-		return nil, true
-	end
+	local id, enchant, gem1, gem2, gem3, gem4, suffix, _, _, reforge, upgrade = C_Item.GetItemLinkData(link)
+	if not id or id == 0 then return nil, true end
 	local equipSlot = select(9, GetItemInfo(id))
 	if equipSlot == nil then
 		return id, false
 	end
 	if equipSlot ~= "" and equipSlot ~= "INVTYPE_BAG" then
-
-		id = strjoin(":", "item", id, enchant, gem1, gem2, gem3, gem4, suffix, "0", "0")
+		id = strjoin(":", "item", id, enchant, gem1, gem2, gem3, gem4, suffix, 0, 0, reforge, upgrade)
 	end
 	return id, true
 end
@@ -197,6 +213,8 @@ function addon.IsJunkCategory(item)
 end
 
 function addon:IsJunk(itemId)
+	local junk = self:GetModule("Junk", true)
+	if junk and junk.active then return junk:IsJunk(self, itemId) end
 	local quality = select(3, GetItemInfo(itemId))
 	return quality == ITEM_QUALITY_POOR
 		or (quality and quality < ITEM_QUALITY_UNCOMMON and addon.IsJunkCategory(itemId))
@@ -221,66 +239,41 @@ function addon.CanPutItemInContainer(item, container)
 		containerFamily
 end
 
-function addon:CreateWorkQueue(scan, done)
-	local pending, changed = {}, false
-	local frame = CreateFrame("Frame")
-	frame:Hide()
-	frame:SetScript("OnUpdate", function(self)
-		local start = debugprofilestop()
-		for i = 1, 4 do
+function addon:CreateWorkQueue(scan, done, owner)
+	owner = owner or addon.core
+	local pending = {}
+	local function Process(job)
+		local changed
+		while true do
 			local key, value = next(pending)
-			if not key then
-				break
-			end
+			if not key then return changed end
 			pending[key] = nil
 			changed = scan(key, value) or changed
-			if debugprofilestop() - start >= 1 then
-				break
-			end
+			job:Step(64)
 		end
-		if not next(pending) then
-			self:Hide()
-			if changed and done then
-				changed = false
-				done()
-			end
-		end
-	end)
+	end
+	local options = done and { done = function(changed) if changed then done() end end }
 	local function Enqueue(key, value)
-		pending[key] = value
-		frame:Show()
+		if owner.active then
+			pending[key] = value
+			owner:Job(pending, Process, options)
+		end
 	end
 	local function Cancel()
-		frame:Hide()
+		owner:CancelJob(pending)
 		wipe(pending)
-		changed = false
 	end
 	return Enqueue, Cancel
 end
 
-local itemTooltipHandlers = {}
-
-local function AdiBags_OnTooltipCleared(tt)
-	tt.adibags_itemTooltipDone = nil
-end
-
-local function AdiBags_OnTooltipSetItem(tt)
-	if tt.adibags_itemTooltipDone then
-		return
-	end
-	tt.adibags_itemTooltipDone = true
-	local _, itemLink = tt:GetItem()
-	for i = 1, #itemTooltipHandlers do
-		addon.safecall(itemTooltipHandlers[i], tt, itemLink)
-	end
-end
-
-local itemTooltipHooked = false
-function addon:RegisterItemTooltipHandler(callback)
-	if not itemTooltipHooked then
-		GameTooltip:HookScript("OnTooltipCleared", AdiBags_OnTooltipCleared)
-		GameTooltip:HookScript("OnTooltipSetItem", AdiBags_OnTooltipSetItem)
-		itemTooltipHooked = true
-	end
-	itemTooltipHandlers[#itemTooltipHandlers + 1] = callback
+function addon:BindTooltips()
+	local shown
+	self.core:HookScript(GameTooltip, "OnTooltipCleared", function() shown = nil end)
+	self.core:HookScript(GameTooltip, "OnTooltipSetItem", function(tt)
+		local _, link = tt:GetItem()
+		if link and shown ~= link then
+			shown = link
+			self.core:Emit("AdiBags_TooltipItem", tt, link)
+		end
+	end)
 end

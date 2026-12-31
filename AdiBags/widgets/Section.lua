@@ -1,10 +1,12 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
 local _G = _G
 local ceil = _G.ceil
-local CreateFont = _G.CreateFont
+local GameTooltip = _G.GameTooltip
+local GetCursorInfo = _G.GetCursorInfo
 local CreateFrame = _G.CreateFrame
 local floor = _G.floor
 local format = _G.format
@@ -62,11 +64,56 @@ end
 -- Initialization and release
 --------------------------------------------------------------------------------
 
-local sectionClass, sectionProto = addon:NewClass("Section", "Frame", "AceEvent-3.0")
+local sectionClass, sectionProto = addon:NewClass("Section", "Frame")
 local sectionPool = addon:CreatePool(sectionClass, "AcquireSection")
 
-local sectionFont = CreateFont(addonName .. "SectionHeaderNormalFont")
-sectionFont:SetFontObject("GameFontNormalLeft")
+local topics = {
+	OnEnter = "AdiBags_SectionHeaderEnter",
+	OnLeave = "AdiBags_SectionHeaderLeave",
+	OnClick = "AdiBags_SectionHeaderClick",
+	OnReceiveDrag = "AdiBags_SectionHeaderDrop",
+}
+
+function addon.RegisterSectionHeaderScript(owner, script, handler)
+	owner:Listen(topics[script], handler)
+end
+
+function addon.UnregisterSectionHeaderScript(owner, script)
+	owner:Unlisten(topics[script])
+end
+
+function addon.UnregisterAllSectionHeaderScripts(owner)
+	for _, topic in pairs(topics) do owner:Unlisten(topic) end
+end
+
+local function Header_OnEnter(header)
+	local section = header.section
+	if not section.name then return end
+	header.hint = nil
+	addon:Emit(topics.OnEnter, header, GetCursorInfo())
+	if header.hint or header:GetFontString():IsTruncated() then
+		GameTooltip:SetOwner(header, "ANCHOR_TOPLEFT", 0, 3)
+		GameTooltip:SetText(section.name, 1, 0.82, 0, 1, true)
+		if header.hint then GameTooltip:AddLine(header.hint, 1, 1, 1, true) end
+		GameTooltip:Show()
+	elseif GameTooltip:GetOwner() == header then
+		GameTooltip:Hide()
+	end
+end
+
+local function Header_OnLeave(header)
+	addon:Emit(topics.OnLeave, header)
+	if GameTooltip:GetOwner() == header then GameTooltip:Hide() end
+end
+
+local function Header_Action(header, button)
+	local kind, id = GetCursorInfo()
+	addon:Emit(button and topics.OnClick or topics.OnReceiveDrag, header, button, kind, id)
+	local container = header.section.container
+	if kind and GetCursorInfo() and container and not container.previewSlots then
+		container:OnClick(button or "LeftButton")
+	end
+end
 
 function sectionProto:OnCreate()
 	self.buttons = {}
@@ -79,26 +126,35 @@ function sectionProto:OnCreate()
 	header:SetPoint("TOPLEFT", 0, 0)
 	header:SetPoint("TOPRIGHT", SECTION_SPACING - ITEM_SPACING, 0)
 	header:SetHeight(HEADER_SIZE)
-	header:EnableMouse(false)
-	header:RegisterForClicks()
+	header:EnableMouse(true)
+	header:RegisterForClicks("AnyUp")
+	header:SetScript("OnEnter", Header_OnEnter)
+	header:SetScript("OnLeave", Header_OnLeave)
+	header:SetScript("OnClick", Header_Action)
+	header:SetScript("OnReceiveDrag", Header_Action)
+	header.UpdateTooltip = Header_OnEnter
 	header:SetText("DUMMY")
 	header:SetHighlightTexture([[Interface\BUTTONS\UI-Panel-Button-Highlight]], "ADD")
 	header:GetHighlightTexture():SetTexCoord(4 / 128, 76 / 128, 4 / 32, 18 / 32)
 	header:GetFontString():SetAllPoints()
+	header:GetFontString():SetMaxLines(1)
 	self.Header = header
-	self:SendMessage("AdiBags_SectionCreated", self)
+	addon:Emit("AdiBags_SectionCreated", self)
 
 	self:SetScript("OnShow", self.OnShow)
 	self:SetScript("OnHide", self.OnHide)
 end
 
 function sectionProto:OnShow()
+	addon.core:ListenFor(self, "AdiBags_OrderChanged")
 	for button in pairs(self.buttons) do
 		button:Show()
 	end
 end
 
 function sectionProto:OnHide()
+	addon.core:UnlistenFor(self)
+	if GameTooltip:GetOwner() == self.Header then GameTooltip:Hide() end
 	for button in pairs(self.buttons) do
 		button:Hide()
 	end
@@ -129,8 +185,7 @@ function sectionProto:OnAcquire(container, name, category)
 	self.total = 0
 	self.dirtyLevel = 0
 	self.container = container
-	self:RegisterMessage("AdiBags_OrderChanged")
-	self:UpdateHeaderScripts()
+	container:EnableBackgroundDrag(self.Header)
 end
 
 function sectionProto:OnRelease()
@@ -167,7 +222,7 @@ function sectionProto:SetCollapsed(collapsed)
 		else
 			self:Show()
 		end
-		self:SendMessage("AdiBags_LayoutChanged")
+		addon:Emit("AdiBags_LayoutChanged")
 	end
 end
 
@@ -183,88 +238,6 @@ end
 
 function sectionProto:ClearDirtyLevel()
 	self.dirtyLevel = 0
-end
-
---------------------------------------------------------------------------------
--- Section hooks
---------------------------------------------------------------------------------
-
-local scriptDispatcher = LibStub("CallbackHandler-1.0"):New(
-	addon,
-	"RegisterSectionHeaderScript",
-	"UnregisterSectionHeaderScript",
-	"UnregisterAllSectionHeaderScripts"
-)
-
-local scripts = {
-	OnClick = {
-		Enable = function(self)
-			self:RegisterForClicks("AnyUp")
-		end,
-		Disable = function(self)
-			self:RegisterForClicks()
-		end,
-		Handler = function(...)
-			return scriptDispatcher:Fire("OnClick", ...)
-		end,
-	},
-	OnEnter = {
-		Handler = function(...)
-			return scriptDispatcher:Fire("OnEnter", ...)
-		end,
-	},
-	OnLeave = {
-		Handler = function(...)
-			return scriptDispatcher:Fire("OnLeave", ...)
-		end,
-	},
-	OnReceiveDrag = {
-		Handler = function(...)
-			return scriptDispatcher:Fire("OnReceiveDrag", ...)
-		end,
-	},
-}
-
-local usedScripts = {}
-
-function sectionProto:UpdateHeaderScripts()
-	local header = self.Header
-	for name, funcs in pairs(scripts) do
-		if not usedScripts[name] and header:GetScript(name) then
-			header:SetScript(name, nil)
-			if funcs.Disable then
-				funcs.Disable(header)
-			end
-		elseif usedScripts[name] and not header:GetScript(name) then
-			header:SetScript(name, funcs.Handler)
-			if funcs.Enable then
-				funcs.Enable(header)
-			end
-		end
-	end
-	header:EnableMouse(not not next(usedScripts))
-end
-
-function scriptDispatcher:OnUsed(_, script)
-	if not scripts[script] then
-		return
-	end
-	addon:Debug("Used SectionHeaderScript", script)
-	usedScripts[script] = true
-	for section in sectionPool:IterateActiveObjects() do
-		section:UpdateHeaderScripts()
-	end
-end
-
-function scriptDispatcher:OnUnused(_, script)
-	if scripts[script] == nil then
-		return
-	end
-	addon:Debug("Unused SectionHeaderScript", script)
-	usedScripts[script] = nil
-	for section in sectionPool:IterateActiveObjects() do
-		section:UpdateHeaderScripts()
-	end
 end
 
 --------------------------------------------------------------------------------
@@ -386,7 +359,7 @@ function sectionProto:SetHeaderOverflow(overflow)
 	if self.headerOverflow ~= overflow then
 		self.headerOverflow = overflow
 		if overflow then
-			self.Header:SetPoint("TOPRIGHT", SECTION_SPACING, 0)
+			self.Header:SetPoint("TOPRIGHT", SECTION_SPACING - ITEM_SPACING, 0)
 		else
 			self.Header:SetPoint("TOPRIGHT", 0, 0)
 		end
@@ -549,7 +522,7 @@ function addon:SetSortingOrder(order)
 		self:Debug("SetSortingOrder", order, func)
 		currentSortingFunc = func
 		wipe(itemCompareCache)
-		self:SendMessage("AdiBags_OrderChanged")
+		addon:Emit("AdiBags_OrderChanged")
 	end
 end
 

@@ -1,9 +1,9 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
 local _G = _G
-local GameTooltip = _G.GameTooltip
 local GetContainerItemGUID = _G.GetContainerItemGUID
 local GetContainerItemID = _G.GetContainerItemID
 local GetContainerItemInfo = _G.GetContainerItemInfo
@@ -14,7 +14,7 @@ local UseContainerItem = _G.UseContainerItem
 local wipe = _G.wipe
 --GLOBALS>
 
-local mod = addon:NewModule("BankSwitcher", "AceEvent-3.0", "AceTimer-3.0")
+local mod = addon:NewModule("BankSwitcher")
 mod.uiName = L["Bank Switcher"]
 mod.uiDesc = L["Move items from and to back by right-clicking on section headers."]
 
@@ -23,13 +23,11 @@ local MAX_ATTEMPTS = 3
 local MAX_WAITS = 40
 
 local queue = {}
-local pumpTimer
+local pumping
 
 local function StopPump()
-	if pumpTimer then
-		mod:CancelTimer(pumpTimer)
-		pumpTimer = nil
-	end
+	mod:Cancel("pump")
+	pumping = nil
 	wipe(queue)
 end
 
@@ -72,14 +70,15 @@ end
 
 local function Enqueue(bag, slot, id)
 	queue[#queue + 1] = { bag = bag, slot = slot, id = id, attempts = 0, waits = 0 }
-	if not pumpTimer then
-		pumpTimer = mod:ScheduleRepeatingTimer(Pump, PUMP_INTERVAL)
+	if not pumping then
+		pumping = true
+		mod:Ticker("pump", PUMP_INTERVAL, Pump)
 		Pump()
 	end
 end
 
 function mod:OnEnable()
-	self:RegisterMessage("AdiBags_InteractingWindowChanged")
+	self:Listen("AdiBags_InteractingWindowChanged", "AdiBags_InteractingWindowChanged")
 	self:AdiBags_InteractingWindowChanged("OnEnable", addon:GetInteractingWindow())
 end
 
@@ -88,20 +87,14 @@ function mod:OnDisable()
 	addon.UnregisterAllSectionHeaderScripts(self)
 end
 
-function mod:OnEnterSectionHeader(_, header)
-	GameTooltip:SetOwner(header, "ANCHOR_RIGHT", 0, 0)
-	GameTooltip:AddLine(L["Right-click to move these items."])
-	GameTooltip:Show()
-end
-
-function mod:OnLeaveSectionHeader(_, header)
-	if GameTooltip:GetOwner() == header then
-		GameTooltip:Hide()
+function mod:OnEnterSectionHeader(_, header, cursor)
+	if not cursor and not header.section.container.previewSlots then
+		header.hint = L["Right-click to move these items."]
 	end
 end
 
-function mod:OnClickSectionHeader(_, header, button)
-	if button ~= "RightButton" then
+function mod:OnClickSectionHeader(_, header, button, cursor)
+	if cursor or button ~= "RightButton" or header.section.container.previewSlots then
 		return
 	end
 	for slotId, bag, slot in header.section:IterateContainerSlots() do
@@ -117,7 +110,6 @@ end
 function mod:AdiBags_InteractingWindowChanged(_, new, old)
 	if new == "BANKFRAME" then
 		addon.RegisterSectionHeaderScript(self, "OnEnter", "OnEnterSectionHeader")
-		addon.RegisterSectionHeaderScript(self, "OnLeave", "OnLeaveSectionHeader")
 		addon.RegisterSectionHeaderScript(self, "OnClick", "OnClickSectionHeader")
 	elseif old == "BANKFRAME" then
 		StopPump()

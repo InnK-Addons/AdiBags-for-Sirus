@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -11,7 +12,6 @@ local KEYRING_CONTAINER = _G.KEYRING_CONTAINER
 local REAGENTBANK_CONTAINER = _G.REAGENTBANK_CONTAINER
 local CloseBankFrame = _G.CloseBankFrame
 local geterrorhandler = _G.geterrorhandler
-local hooksecurefunc = _G.hooksecurefunc
 local ipairs = _G.ipairs
 local next = _G.next
 local NUM_BAG_SLOTS = _G.NUM_BAG_SLOTS
@@ -30,28 +30,9 @@ local UISpecialFrames = _G.UISpecialFrames
 local wipe = _G.wipe
 --GLOBALS>
 
-local LibCompat = LibStub:GetLibrary("LibCompat-1.0")
+local core = addon.core
 
-LibStub("AceAddon-3.0"):NewAddon(addon, addonName, "AceEvent-3.0", "AceBucket-3.0", "AceHook-3.0", "LibCompat-1.0")
---[===[@debug@
-_G[addonName] = addon
---@end-debug@]===]
-
---------------------------------------------------------------------------------
--- Debug stuff
---------------------------------------------------------------------------------
-
---[===[@alpha@
-if AdiDebug then
-	AdiDebug:Embed(addon, addonName)
-else
---@end-alpha@]===]
 function addon.Debug() end
---[===[@alpha@
-end
---@end-alpha@]===]
-
-addon:SetDefaultModulePrototype({ Debug = addon.Debug })
 
 --------------------------------------------------------------------------------
 -- Helpful constants
@@ -59,7 +40,10 @@ addon:SetDefaultModulePrototype({ Debug = addon.Debug })
 
 do
 	-- Keyring, backpack, and bag
-	local BAGS = { [KEYRING_CONTAINER] = KEYRING_CONTAINER, [BACKPACK_CONTAINER] = BACKPACK_CONTAINER }
+	local BAGS = { [BACKPACK_CONTAINER] = BACKPACK_CONTAINER }
+	if KEYRING_CONTAINER then
+		BAGS[KEYRING_CONTAINER] = KEYRING_CONTAINER
+	end
 	for i = 1, NUM_BAG_SLOTS do
 		BAGS[i] = i
 	end
@@ -91,18 +75,6 @@ do
 	end
 
 	addon.BAG_IDS = { BAGS = BAGS, BANK = BANK, BANK_ALL = BANK_ALL, REAGENTBANK = REAGENTBANK, ALL = ALL }
-end
-
-if REAGENTBANK_CONTAINER then
-	local frame = CreateFrame("Frame")
-	if frame.RegisterCustomEvent then
-		frame:SetScript("OnEvent", function()
-			addon:SendMessage("AdiBags_BagUpdated", REAGENTBANK_CONTAINER)
-		end)
-		frame:RegisterCustomEvent("PLAYERREAGENTBANKSLOTS_CHANGED")
-		frame:RegisterCustomEvent("REAGENTBANK_UPDATE")
-		frame:RegisterCustomEvent("REAGENTBANK_PURCHASED")
-	end
 end
 
 local FAMILY_TAGS = {
@@ -181,6 +153,7 @@ local DEFAULT_SETTINGS = {
 		maxHeight = 0.60,
 		backgroundDrag = true,
 		showAnchorHighlight = false,
+		hideAnchor = false,
 		showAnchorTooltip = true,
 		laxOrdering = 1,
 		qualityHighlight = true,
@@ -232,8 +205,6 @@ local DEFAULT_SETTINGS = {
 -- Addon initialization and enabling
 --------------------------------------------------------------------------------
 
-addon:SetDefaultModuleState(false)
-
 function addon:OnInitialize()
 	local bfd = self:GetFontDefaults(GameFontHighlightLarge)
 	bfd.r, bfd.g, bfd.b = 1, 1, 1
@@ -244,11 +215,7 @@ function addon:OnInitialize()
 	cfd.outline = select(3, NumberFontNormal:GetFont()) or ""
 	DEFAULT_SETTINGS.profile.countFont = cfd
 
-	self.db = LibStub("AceDB-3.0"):New(addonName .. "DB", DEFAULT_SETTINGS, true)
-	self.db.RegisterCallback(self, "OnProfileChanged")
-	self.db.RegisterCallback(self, "OnProfileCopied", "OnProfileChanged")
-	self.db.RegisterCallback(self, "OnProfileReset", "Reconfigure")
-	-- self.db.RegisterCallback(self, "OnLayoutBagsChanged", "LayoutBags")
+	self.db:RegisterDefaults(DEFAULT_SETTINGS)
 
 	self.bagFont = self:CreateFont(addonName .. "BagFont", GameFontHighlightLarge, function()
 		return self.db.profile.bagFont
@@ -265,42 +232,39 @@ function addon:OnInitialize()
 	self:InitializeFilters()
 	addon:InitializeOptions()
 
-	self:SetEnabledState(false)
-
-	-- Persistant handlers
-	self.RegisterBucketMessage(addonName, "AdiBags_ConfigChanged", 0.2, function(...)
-		addon:ConfigChanged(...)
-	end)
-	self.RegisterEvent(addonName, "PLAYER_ENTERING_WORLD", function()
-		if self.db.profile.enabled then
-			self:Enable()
-		end
-	end)
-
 	self:UpgradeProfile()
-
-	-- ProfessionVault support
-	local PV = _G.ProfessionsVault
-	if PV then
-		self:Debug("Installing ProfessionsVault callback")
-		self.RegisterMessage(PV, "AdiBags_UpdateButton", function(_, button)
-			PV:SlotColor(button.itemId, button.IconTexture)
-		end)
-	end
-
 	self:Debug("Initialized")
+end
+
+local function ReagentBankUpdated()
+	core:Emit("AdiBags_BagUpdated", REAGENTBANK_CONTAINER)
 end
 
 function addon:OnEnable()
 	self.globalLock = false
+	self:BindBagHooks()
+	self:BindItemButtons()
+	self:BindContainerEvents()
+	self:BindTooltips()
 
-	self:RegisterEvent("BAG_UPDATE")
-	self:RegisterBucketEvent("PLAYERBANKSLOTS_CHANGED", 0, "BankUpdated")
-
-	self:RegisterEvent("PLAYER_LEAVING_WORLD", "Disable")
-
-	self:RegisterMessage("AdiBags_BagOpened", "LayoutBags")
-	self:RegisterMessage("AdiBags_BagClosed", "LayoutBags")
+	core:OnFor(self, "BAG_UPDATE")
+	core:On("PLAYERBANKSLOTS_CHANGED", function(_, slot)
+		if slot and slot > 0 and slot <= NUM_BANKGENERIC_SLOTS then
+			core:NextFrame("bank", function() core:Emit("AdiBags_BagUpdated", BANK_CONTAINER) end)
+		end
+	end)
+	if REAGENTBANK_CONTAINER then
+		core:On("PLAYERREAGENTBANKSLOTS_CHANGED", ReagentBankUpdated)
+		core:On("REAGENTBANK_UPDATE", ReagentBankUpdated)
+		core:On("REAGENTBANK_PURCHASED", ReagentBankUpdated)
+	end
+	core:ListenFor(self, "AdiBags_BagOpened", "LayoutBags")
+	core:ListenFor(self, "AdiBags_BagClosed", "LayoutBags")
+	if _G.ProfessionsVault then
+		core:Listen("AdiBags_UpdateButton", function(_, button)
+			_G.ProfessionsVault:SlotColor(button.itemId, button.IconTexture)
+		end)
+	end
 
 	-- Track most windows involving items
 	for _, event in ipairs({
@@ -317,20 +281,10 @@ function addon:OnEnable()
 		"GUILDBANKFRAME_OPENED",
 		"GUILDBANKFRAME_CLOSED",
 	}) do
-		self:RegisterEvent(event, "UpdateInteractingWindow")
+		core:OnFor(self, event, "UpdateInteractingWindow")
 	end
 
 	self:SetSortingOrder(self.db.profile.sortingOrder)
-
-	for name, module in self:IterateModules() do
-		if module.isFilter then
-			module:SetEnabledState(self.db.profile.filters[module.moduleName])
-		elseif module.isBag then
-			module:SetEnabledState(self.db.profile.bags[module.bagName])
-		else
-			module:SetEnabledState(self.db.profile.modules[module.moduleName])
-		end
-	end
 
 	self.bagFont:ApplySettings()
 	self.sectionFont:ApplySettings()
@@ -342,18 +296,11 @@ function addon:OnEnable()
 end
 
 function addon:OnDisable()
+	self:CancelBagSwap()
 	self:CloseAllBags()
+	self:UpdateInteractingWindow("DISABLED")
+	self.backpackWasOpen = nil
 	self:Debug("Disabled")
-end
-
-function addon:Reconfigure()
-	self.holdYourBreath = true -- prevent tons*$% of useless updates
-	self:Disable()
-	if self.db.profile.enabled then
-		self:Enable()
-	end
-	self.holdYourBreath = nil
-	self:UpdateFilters()
 end
 
 function addon:OnProfileChanged()
@@ -382,8 +329,9 @@ function addon:UpgradeProfile()
 	end
 
 	-- Convert old "notWhenTrading" setting
-	if profile.virtualStacks.notWhenTrading == true then
-		profile.virtualStacks.notWhenTrading = 3
+	local unstack = profile.virtualStacks.notWhenTrading
+	if type(unstack) == "boolean" then
+		profile.virtualStacks.notWhenTrading = unstack and 3 or 1
 	end
 
 	-- Convert old "rowWidth"
@@ -430,17 +378,7 @@ end
 --------------------------------------------------------------------------------
 
 function addon:BAG_UPDATE(event, bag)
-	self:SendMessage("AdiBags_BagUpdated", bag)
-end
-
-function addon:BankUpdated(slots)
-	-- Wrap several PLAYERBANKSLOTS_CHANGED into one AdiBags_BagUpdated message
-	for slot in pairs(slots) do
-		if slot > 0 and slot <= NUM_BANKGENERIC_SLOTS then
-			self:SendMessage("AdiBags_BagUpdated", BANK_CONTAINER)
-			return
-		end
-	end
+	if bag then self:Emit("AdiBags_BagUpdated", bag) end
 end
 
 --[===[@debug@
@@ -479,11 +417,11 @@ function addon:ConfigChanged(vars)
 	elseif not self:IsEnabled() then
 		return
 	elseif vars.filter then
-		return self:SendMessage("AdiBags_FiltersChanged")
+		return self:Emit("AdiBags_FiltersChanged")
 	else
 		for name in pairs(vars) do
 			if strmatch(name, "virtualStacks") then
-				return self:SendMessage("AdiBags_FiltersChanged")
+				return self:Emit("AdiBags_FiltersChanged")
 			elseif strmatch(name, "bags%.") then
 				local _, bagName = strsplit(".", name)
 				local bag = self:GetModule(bagName)
@@ -494,7 +432,7 @@ function addon:ConfigChanged(vars)
 					bag:Disable()
 				end
 			elseif strmatch(name, "rowWidth") then
-				return self:SendMessage("AdiBags_LayoutChanged")
+				return self:Emit("AdiBags_LayoutChanged")
 			elseif strmatch(name, "^skin%.font") then
 				return self:UpdateFonts()
 			end
@@ -503,11 +441,11 @@ function addon:ConfigChanged(vars)
 	if vars.sortingOrder then
 		return self:SetSortingOrder(self.db.profile.sortingOrder)
 	elseif vars.maxHeight or vars.laxOrdering then
-		return self:SendMessage("AdiBags_LayoutChanged")
+		return self:Emit("AdiBags_LayoutChanged")
 	elseif vars.scale then
 		return self:LayoutBags()
 	else
-		self:SendMessage("AdiBags_UpdateAllButtons")
+		self:Emit("AdiBags_UpdateAllButtons")
 	end
 end
 
@@ -515,9 +453,9 @@ function addon:SetGlobalLock(locked)
 	locked = not not locked
 	if locked ~= self.globalLock then
 		self.globalLock = locked
-		self:SendMessage("AdiBags_GlobalLockChanged", locked)
+		self:Emit("AdiBags_GlobalLockChanged", locked)
 		if not locked then
-			self:SendMessage("AdiBags_LayoutChanged")
+			self:Emit("AdiBags_LayoutChanged")
 		end
 		return true
 	end
@@ -543,7 +481,7 @@ end
 
 for i = 1, NUM_CONTAINER_FRAMES do
 	local frame = _G["ContainerFrame" .. i]
-	AddBlizzardBag(frame, not not (frame and frame:GetAttribute("canUseForBankBag")))
+	AddBlizzardBag(frame, frame and frame.canUseForBankBag or false)
 end
 AddBlizzardBag(_G.ContainerFrameCombinedBags, false)
 AddBlizzardBag(_G.ContainerFrameCombinedBank, true)
@@ -584,63 +522,64 @@ local function HasOpenBag()
 end
 
 local pendingAction, pendingArg
-
-local actionFrame = CreateFrame("Frame")
-actionFrame:Hide()
-actionFrame:SetScript("OnUpdate", function(self)
-	self:Hide()
-	local action, arg = pendingAction, pendingArg
-	pendingAction, pendingArg = nil, nil
-	if action and addon:IsEnabled() then
-		addon[action](addon, arg)
-	end
-end)
-
 local escapeFrame = CreateFrame("Frame", addonName .. "EscapeCatcher")
 escapeFrame:Hide()
-escapeFrame:SetScript("OnUpdate", escapeFrame.Hide)
 tinsert(UISpecialFrames, escapeFrame:GetName())
 
-local function QueueBagAction(action, arg)
-	if addon:IsEnabled() then
-		HideBlizzardBags()
-		pendingAction, pendingArg = action, arg
-		actionFrame:Show()
-	end
+local function RunBagAction()
+	escapeFrame:Hide()
+	local action, arg = pendingAction, pendingArg
+	pendingAction, pendingArg = nil, nil
+	addon[action](addon, arg)
 end
 
-hooksecurefunc("OpenAllBags", function(frame, forceOpen)
-	QueueBagAction("OpenAllBags", frame or forceOpen)
-end)
+local function QueueBagAction(action, arg)
+	HideBlizzardBags()
+	pendingAction, pendingArg = action, arg
+	core:NextFrame("bagAction", RunBagAction)
+end
 
-hooksecurefunc("CloseAllBags", function()
-	if addon:IsEnabled() and HasOpenBag() then
-		escapeFrame:Show()
-	end
-	QueueBagAction("CloseAllBags")
-end)
-
-hooksecurefunc("ToggleBackpack", function()
-	QueueBagAction("ToggleBackpack")
-end)
-
-hooksecurefunc("ToggleBag", function(id)
-	QueueBagAction("ToggleBag", id)
-end)
-
-hooksecurefunc("OpenBackpack", function()
-	QueueBagAction("OpenBackpack")
-end)
-
-hooksecurefunc("CloseBackpack", function()
-	QueueBagAction("CloseBackpack")
-end)
-
-if _G.OpenAllBagsMatchingContext then
-	hooksecurefunc("OpenAllBagsMatchingContext", function()
+function addon:BindBagHooks()
+	local openedBy
+	core:Hook("OpenAllBags", function(frame)
+		if not ContainerFrame_AllowedToOpenBags() then return end
+		if type(frame) == "table" and not openedBy then
+			openedBy = frame
+		end
+		QueueBagAction("OpenAllBags", true)
+	end)
+	core:Hook("ToggleAllBags", function()
+		if ContainerFrame_AllowedToOpenBags() then
+			QueueBagAction("OpenAllBags")
+		end
+	end)
+	core:Hook("CloseAllBags", function(frame)
+		if frame and frame ~= openedBy then return end
+		openedBy = nil
+		if HasOpenBag() then escapeFrame:Show() end
+		QueueBagAction("CloseAllBags")
+	end)
+	core:Hook("ToggleBackpack", function()
+		if ContainerFrame_AllowedToOpenBags() then
+			QueueBagAction("ToggleBackpack")
+		end
+	end)
+	core:Hook("ToggleBag", function(id)
+		if ContainerFrame_AllowedToOpenBags() then
+			QueueBagAction("ToggleBag", id)
+		end
+	end)
+	core:Hook("OpenBackpack", function() QueueBagAction("OpenBackpack") end)
+	core:Hook("CloseBackpack", function() QueueBagAction("CloseBackpack") end)
+	core:Hook("OpenAllBagsMatchingContext", function(frame)
 		if HideBlizzardBags() then
+			openedBy = openedBy or frame
 			QueueBagAction("OpenAllBags", true)
 		end
+	end)
+	core:OnRelease(function()
+		pendingAction, pendingArg = nil, nil
+		escapeFrame:Hide()
 	end)
 end
 
@@ -714,14 +653,14 @@ do
 	function addon:UpdateInteractingWindow(event, ...)
 		local new = strmatch(event, "^([_%w]+)_OPENED$") or strmatch(event, "^([_%w]+)_SHOW$")
 		self:Debug("UpdateInteractingWindow", event, current, "=>", new, "|", ...)
-		if new ~= current then
+		if new ~= current and (new or event == "DISABLED" or strmatch(event, "^([_%w]+)_CLOSED$") == current) then
 			local old = current
 			current = new
 			self.atBank = (current == "BANKFRAME")
 			if (tonumber(self.db.profile.virtualStacks.notWhenTrading) or 0) > 1 then
-				self:SendMessage("AdiBags_FiltersChanged", 0)
+				self:Emit("AdiBags_FiltersChanged", 0)
 			end
-			self:SendMessage("AdiBags_InteractingWindowChanged", new, old)
+			self:Emit("AdiBags_InteractingWindowChanged", new, old)
 		end
 	end
 
@@ -774,7 +713,7 @@ function bagProto:Open()
 	if not frame:IsShown() then
 		self:Debug("Open")
 		frame:Show()
-		addon:SendMessage("AdiBags_BagOpened", self.bagName, self)
+		addon:Emit("AdiBags_BagOpened", self.bagName, self)
 		return true
 	end
 end
@@ -784,7 +723,7 @@ function bagProto:Close()
 		self:Debug("Close")
 		self.frame:Hide()
 		CloseMenus()
-		addon:SendMessage("AdiBags_BagClosed", self.bagName, self)
+		addon:Emit("AdiBags_BagClosed", self.bagName, self)
 		if self.PostClose then
 			self:PostClose()
 		end
@@ -818,7 +757,7 @@ function bagProto:GetFrame()
 		self.frame.CloseButton:SetScript("OnClick", function()
 			self:Close()
 		end)
-		addon:SendMessage("AdiBags_BagFrameCreated", self)
+		addon:Emit("AdiBags_BagFrameCreated", self)
 	end
 	return self.frame
 end
@@ -839,7 +778,7 @@ end
 
 function addon:NewBag(name, order, bagIds, isBank, ...)
 	self:Debug("NewBag", name, order, bagIds, isBank, ...)
-	local bag = addon:NewModule(name, bagProto, "AceEvent-3.0", ...)
+	local bag = addon:NewModule(name, bagProto)
 	bag.bagName = name
 	bag.bagIds = bagIds
 	bag.isBank = isBank
@@ -915,7 +854,7 @@ function addon:HookBagFrameCreation(target, callback)
 		end
 	end
 	if listen then
-		target:RegisterMessage("AdiBags_BagFrameCreated", hook)
+		target:Listen("AdiBags_BagFrameCreated", hook)
 	end
 end
 
@@ -925,19 +864,21 @@ end
 
 do
 	-- L["Backpack"]
-	local backpack = addon:NewBag("Backpack", 10, addon.BAG_IDS.BAGS, false, "AceHook-3.0")
+	local backpack = addon:NewBag("Backpack", 10, addon.BAG_IDS.BAGS, false)
 
 	function backpack:PostEnable()
-		self:RegisterMessage("AdiBags_InteractingWindowChanged")
+		self:Listen("AdiBags_InteractingWindowChanged", "AdiBags_InteractingWindowChanged")
 	end
 
-	function backpack:AdiBags_InteractingWindowChanged(event, window)
+	function backpack:AdiBags_InteractingWindowChanged(event, window, old)
 		if window then
-			self.wasOpen = self:IsOpen()
-			if not self.wasOpen then
+			if not old then
+				self.wasOpen = self:IsOpen()
+			end
+			if not self:IsOpen() then
 				self:Open()
 			end
-		elseif not window and self:IsOpen() and not self.wasOpen then
+		elseif self:IsOpen() and not self.wasOpen then
 			self:Close()
 		end
 	end
@@ -949,10 +890,10 @@ end
 
 do
 	-- L["Bank"]
-	local bank = addon:NewBag("Bank", 20, addon.BAG_IDS.BANK, true, "AceHook-3.0")
+	local bank = addon:NewBag("Bank", 20, addon.BAG_IDS.BANK, true)
 
 	function bank:PostEnable()
-		self:RegisterMessage("AdiBags_InteractingWindowChanged")
+		self:Listen("AdiBags_InteractingWindowChanged", "AdiBags_InteractingWindowChanged")
 
 		BankFrame:UnregisterEvent("BANKFRAME_OPENED")
 		BankFrame:UnregisterEvent("BANKFRAME_CLOSED")
@@ -986,7 +927,9 @@ do
 	end
 
 	function bank:PostClose()
-		CloseBankFrame()
+		_G.StaticPopup_Hide("ADIBAGS_CONFIRM_BUY_BANK_SLOT")
+		_G.StaticPopup_Hide("CONFIRM_BUY_REAGENTBANK_TAB")
+		if self:CanOpen() then CloseBankFrame() end
 	end
 end
 
@@ -1118,7 +1061,7 @@ function addon:UpdateFilters()
 			tinsert(activeFilters, filter)
 		end
 	end
-	self:SendMessage("AdiBags_FiltersChanged")
+	self:Emit("AdiBags_FiltersChanged")
 end
 
 function addon:IterateFilters()
@@ -1126,14 +1069,9 @@ function addon:IterateFilters()
 end
 
 function addon:RegisterFilter(name, priority, Filter, ...)
-	local filter
+	local filter = addon:NewModule(name, filterProto)
 	if type(Filter) == "function" then
-		filter = addon:NewModule(name, filterProto, ...)
 		filter.Filter = Filter
-	elseif Filter then
-		filter = addon:NewModule(name, filterProto, Filter, ...)
-	else
-		filter = addon:NewModule(name, filterProto)
 	end
 	filter.filterName = name
 	filter.priority = priority

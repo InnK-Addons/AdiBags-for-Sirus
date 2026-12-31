@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 
 --<GLOBALS
 local _G = _G
@@ -87,7 +88,7 @@ L["Bag usage format"] = "Формат использования сумки"
 L["Bank"] = "Банк"
 L["Bank bag #%d"] = "Сумка банка #%d"
 L["By category, subcategory, quality and item level (default)"] =
-	"По категории, под-категории, качеству и уровню предмета (по умолчанию)"
+	"Категория, подкатегория, качество и уровень (по умолчанию)"
 L["By name"] = "По имени"
 L["By quality and item level"] = "По качеству и уровню"
 L["Category"] = "Категория"
@@ -96,7 +97,7 @@ L['Check sets that should be merged into a unique "Sets" section. This is obviou
 L["Check this so armors are dispatched in four sections by type."] =
 	"Отметьте это, и броня будет разделяться на четыре секции в зависимости от ее типа."
 L["Check this so tidying is performed when you close the loot windows or you leave merchants, mailboxes, etc."] =
-	"Отметьте это, если хотите что бы уборка в сумках происходила при каждом закрытии окна сбора добычи, торговли, почтового ящика и т.п."
+	"Наводить порядок после боя, сбора добычи и закрытия окон торговли, почты или банка. При открытом банке автоуборка приостановлена."
 L["Check this to display a bag type tag in the top left corner of items."] =
 	"Поставте галочку, чтобы отображать тег сумки в левом верхнем углу иконки предмета."
 L["Check this to display a colored border around items, based on item quality."] =
@@ -188,14 +189,14 @@ L["Do not show levels under this threshold."] =
 L["Do not show level of heirloom items."] =
 	"Не показывать уровень у наследуемых предметов." -- ItemLevel.lua
 L["Do not show level of poor quality items."] =
-	"Не показывать уровень у низкоуровневых предметов." -- ItemLevel.lua
+	"Не показывать уровень предметов низкого качества." -- ItemLevel.lua
 L["Do not show level of items that cannot be equipped."] =
-	"Не показывать уровень предметов которые нельзя надеть." -- ItemLevel.lua
+	"Не показывать уровень предметов, которые нельзя надеть." -- ItemLevel.lua
 L["Same as InventoryItemLevels"] = "Зависимость цвета от уровня предметов" -- ItemLevel.lua
-L["Related to player level"] = "Зависимость от уровня персонажа" -- ItemLevel.lua
+L["Related to player level"] = "По уровню персонажа" -- ItemLevel.lua
 L["Same as quality color"] = "Цвет редкости предмета" -- ItemLevel.lua
-L["Ignore heirloom items"] = "Игнорировать наследуемые предметы" -- ItemLevel.lua
-L["Only equippable items"] = "Отображать только у оснащаемых предметов" -- ItemLevel.lua
+L["Ignore heirloom items"] = "Без наследуемых вещей" -- ItemLevel.lua
+L["Only equippable items"] = "Только для экипировки" -- ItemLevel.lua
 -- Tradeable.lua
 L["Tradeable items"] = "Передаваемые предметы"
 L["Tradeable"] = "Можно передать"
@@ -204,7 +205,7 @@ L["Group bind-on-pickup items that can still be traded to other eligible raid me
 L["Enable Tradeable Category"] = "Включить категорию «Можно передать»"
 L["Check this to group items that can still be traded to other eligible raid members."] =
 	"Включите, чтобы собирать в одну категорию предметы, которые ещё можно передать игрокам рейда."
-L["Show remaining trade time"] = "Показывать оставшееся время передачи"
+L["Show remaining trade time"] = "Срок обмена"
 L["Show how many minutes are left to trade each item, on the item itself."] =
 	"Показывать прямо на предмете, сколько минут осталось на его передачу."
 L["Gear manager item sets"] = "Предметы наборов управления экипировкой"
@@ -215,8 +216,8 @@ L["Group sections of same category"] = "Группировать секции о
 L["HERB_BAG_TAG"] = "Тр"
 L["Highlight color"] = "Цвет подсвечивания"
 L["Highlight scale"] = "Масштаб подсвечивания"
-L["Ignore low quality items"] = "Игнорировать вещи низкого качества."
-L["... including incomplete stacks"] = "... включая не полные стопки"
+L["Ignore low quality items"] = "Без серых предметов"
+L["... including incomplete stacks"] = "Включая неполные стопки"
 L["INSCRIPTION_BAG_TAG"] = "Нч"
 L["Item"] = "Предмет"
 L["Item category"] = "Категория предмета"
@@ -251,14 +252,18 @@ L["Maximum stack size"] = "Максимальный размер стопки"
 L["Merge bag types"] = "Объединить типы сумок"
 L["Merged sets"] = "Объединенные наборы"
 L["Merge incomplete stacks with complete ones."] =
-	"Объединять не полные стопки, с полными."
+	"Показывать неполные стопки вместе с полными."
 L["Merge stackable items"] =
-	"Складывать в стопки вещи, которые могут быть сложены."
+	"Показывать стопки одного предмета вместе"
 L["MINING_BAG_TAG"] = "Гд"
 L["Money"] = "Валюта"
+L["Small money display"] = "Монеты и цифры мельче"
+L["Use smaller coins and numbers in the backpack."] = "Уменьшить монеты и цифры в рюкзаке."
+L["Hide anchoring corner"] = "Скрыть метку угла"
+L["Hide the corner marker while moving a bag."] = "Не показывать метку угла привязки при перемещении сумки."
 L["Never"] = "Никогда"
 L["New"] = "Новое"
-L["New item highlight"] = "Подсвечивать новые предметы"
+L["New item highlight"] = "Выделять новые вещи"
 L["New Override"] = "Новое перераспределение" -- Needs review
 L["One section per item slot."] = "Для каждого слота доспехов, своя секция."
 L["One section per set"] = "Одна секция на набор"
@@ -281,7 +286,7 @@ L["Put items belonging to one or more sets of the built-in gear manager in speci
 L["Put items in sections depending on their first-level category at the Auction House."] =
 	"Раскладывать вещи в сумках, используя общие категории аукциона."
 L['Put items of poor quality or labeled as junk in the "Junk" section.'] =
-	'Поместить предметы низкого качества или помеченных как хлам с секцию "Хлам".'
+	'Помещать предметы низкого качества и отмеченные вручную вещи в раздел «Хлам».'
 L["Put quest-related items in their own section."] =
 	"Поместить предметы связанные с заданием в свою секцию."
 L["Quality highlight"] = "Подсвечивать в зависимости от качества"
@@ -308,12 +313,12 @@ L["Select the sections in which the items should be dispatched."] =
 	"Укажите секцию, в которой вещи необходимо разделить" -- Needs review
 L["Select which first-level categories should be split by sub-categories."] =
 	"Укажите, какие общие категории должны быть разделены на субкатегории."
-L["Semi-automated tidy"] = "Полуавтоматическая уборка"
+L["Semi-automated tidy"] = "Автоуборка"
 L["Sets"] = "Наборы"
 L["Set: %s"] = "Набор: %s"
-L["Show bag type icons"] = "Показать иконку типа сумки"
-L["Show bag type tags"] = "Показать тег типа сумки"
-L["Show bank usage"] = "Показать использование банка"
+L["Show bag type icons"] = "Значки типов сумок"
+L["Show bag type tags"] = "Метки типов сумок"
+L["Show bank usage"] = "Место в банке"
 L["Show container information..."] = "Показать данные контейнера..."
 L["Show filtering information..."] = "Показать данные фильтрации..."
 L["Show item information..."] = "Показать данные о вещи..."
@@ -329,7 +334,7 @@ L["Sorting order"] = "Порядок сортировки"
 L["SOUL_BAG_TAG"] = "Кд"
 L["Space in use"] = "Исп. места"
 L["Space in use / total space"] = "Использовано / всего места"
-L["Split armors by types"] = "Разделять доспехи по типам"
+L["Split armors by types"] = "Доспехи по типам"
 L["Split by subcategories"] = "Разделить по субкатегориям"
 L["Strictly keep ordering"] = "Строго соблюдать порядок"
 L["Tidy bags"] = "Чистые сумки"
@@ -465,7 +470,7 @@ L["Display the level of equippable item in the top left corner of the button."] 
 L["Use SyLevel"] = "Использовать SyLevel"
 L["Let SyLevel handle the the display."] = "Позволить SyLevel управлять отображением."
 L["Mininum level"] = "Минимальный уровень"
-L["Ignore ammunition"] = "Игнорировать боеприпасы"
+L["Ignore ammunition"] = "Без боеприпасов"
 L["Do not show level of arrows/bullets."] = "Не показывать уровень стрел/пуль."
 -- BankSwitcher.lua
 L["Bank Switcher"] = "Перемещение в банк"
@@ -473,7 +478,7 @@ L["Move items from and to back by right-clicking on section headers."] =
 	"Перемещайте предметы в банк и обратно правым кликом по заголовкам секций."
 L["Right-click to move these items."] = "Кликните правой кнопкой, чтобы переместить эти предметы."
 -- Junk.lua
-L["Low quality items"] = "Предметы низкого качества"
+L["Low quality items"] = "Серые предметы"
 L["Junk category"] = "Категория хлама"
 L["Included categories"] = "Включённые категории"
 L["Include list"] = "Список включений"
@@ -482,9 +487,9 @@ L["Items in this list are always considered as junk. Click an item to remove it 
 	"Предметы из этого списка всегда считаются хламом. Кликните по предмету, чтобы убрать его из списка."
 L["Items in this list are never considered as junk. Click an item to remove it from the list."] =
 	"Предметы из этого списка никогда не считаются хламом. Кликните по предмету, чтобы убрать его из списка."
-L["Shift+click: vendor / delete items from the include list"] = "Shift+Клик - Продать/удалить предметы из списка включенных"
+L["Shift+click: vendor / delete items from the include list"] = "Shift+клик для продажи или удаления хлама"
 L["Items from the include list are vendored / deleted automatically."] =
-	"Автоматически продаются/удаляются предметы из списка включенных."
+	"У торговца предметы из списка продаются. Вне магазина и при нулевой цене они удаляются."
 L["Shift+click"] = "Shift+клик"
 L["Vendor / delete junk from the include list (%d)"] = "Продать/удалить хлам из списка (%d)"
 L["sold %s x%d"] = "продано %s x%d"
@@ -493,7 +498,7 @@ L["deleted %s x%d"] = "удалено %s x%d"
 L["Click or drag this item to remove it."] =
 	"Кликните или перетащите этот предмет, чтобы удалить его."
 -- Options.lua (skin / stacking)
-L["Merge free space"] = "Объединять свободное место"
+L["Merge free space"] = "Одна пустая ячейка"
 L["Merge unstackable items"] = "Объединять нескладируемые предметы"
 L["Keep all stacks together."] = "Держать все стопки вместе."
 L["Separate unstackable items."] = "Разделять нескладируемые предметы."
@@ -605,7 +610,7 @@ L["Log in on this character and visit the bank to store its contents."] =
 L["The bank is empty"] = "Банк пуст"
 L["No data"] = "Нет данных"
 L["unknown"] = "неизвестно"
-L["Preview window color"] = "Цвет фона окна предпросмотра"
+L["Preview window color"] = "Фон предпросмотра"
 L["Close the preview when entering combat"] =
 	"Закрывать предпросмотр при входе в бой"
 L["Save character bag layout"] = "Сохранять раскладку сумок персонажей"

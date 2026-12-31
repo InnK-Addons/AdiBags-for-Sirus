@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 local _G = _G
@@ -19,7 +20,9 @@ local GetContainerNumSlots = _G.GetContainerNumSlots
 local GetContainerNumFreeSlots = _G.GetContainerNumFreeSlots
 local GetContainerItemInfo = _G.GetContainerItemInfo
 local GetContainerItemLink = _G.GetContainerItemLink
-local GetInventoryItemLink = _G.GetInventoryItemLink
+local GetContainerItemID = _G.GetContainerItemID
+local GetInventoryItemID = _G.GetInventoryItemID
+local GetItemLinkData = _G.C_Item.GetItemLinkData
 local GetInventoryItemCount = _G.GetInventoryItemCount
 local GetMoney = _G.GetMoney
 local GetRealmName = _G.GetRealmName
@@ -34,14 +37,10 @@ local KEYRING_CONTAINER = _G.KEYRING_CONTAINER or -2
 local REAGENTBANK_CONTAINER = _G.REAGENTBANK_CONTAINER
 local INVSLOT_FIRST_EQUIPPED = _G.INVSLOT_FIRST_EQUIPPED or 1
 local INVSLOT_LAST_EQUIPPED = _G.INVSLOT_LAST_EQUIPPED or 19
-local GetCurrencyListInfo = _G.GetCurrencyListInfo
-local GetCurrencyListSize = _G.GetCurrencyListSize
-local ExpandCurrencyList = _G.ExpandCurrencyList
 local GetBackpackCurrencyInfo = _G.GetBackpackCurrencyInfo
 local RAID_CLASS_COLORS = _G.RAID_CLASS_COLORS
-local hooksecurefunc = _G.hooksecurefunc
 
-local mod = addon:NewModule("CrossCharacter", "AceEvent-3.0", "AceBucket-3.0", "AceTimer-3.0")
+local mod = addon:NewModule("CrossCharacter")
 mod.uiName = L["Cross-character items"]
 mod.uiDesc = L["Show item and currency counts from other characters in tooltips."]
 
@@ -60,17 +59,10 @@ function mod:OnInitialize()
 			saveLayout = true,
 		},
 	})
-	addon.db.RegisterCallback(self, "OnProfileChanged", "OnProfileUpdated")
-	addon.db.RegisterCallback(self, "OnProfileCopied", "OnProfileUpdated")
-	addon.db.RegisterCallback(self, "OnProfileReset", "OnProfileUpdated")
 end
 
 local currentPlayer, currentRealm, currentClass
 local entriesDirty = true
-
-function mod:OnProfileUpdated()
-	entriesDirty = true
-end
 
 local function MigrateDB()
 	local db = mod.db.global
@@ -108,14 +100,6 @@ end
 local SILVER = "|cffc7c7cf%s|r"
 local TEAL = "|cff00ff9a%s|r"
 
-local function GetItemId(link)
-	if not link then
-		return nil
-	end
-	local id = link:match("item:(%d+)")
-	return tonumber(id)
-end
-
 local function EnsureCharDB()
 	local realms = mod.db.global.realms
 	local realmDB = realms[currentRealm]
@@ -144,29 +128,24 @@ end
 
 local linkFields = {}
 
-local function EncodeSlot(link, count)
-	local id, ench, g1, g2, g3, g4, suffix, unique =
-		strmatch(link, "item:(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+)")
-	if not id then
-		id = strmatch(link, "item:(%-?%d+)")
-		if not id then
-			return nil
+local function EncodeSlot(itemId, link, count)
+	local key = link and strmatch(link, "keystone:([%-:%d]+)")
+	local body
+	if key then
+		body = "k" .. key
+	elseif link and link:find("item:", 1, true) then
+		local _, ench, g1, g2, g3, g4, suffix, unique, _, reforge, upgrade = GetItemLinkData(link)
+		linkFields[1], linkFields[2], linkFields[3], linkFields[4] = itemId, ench, g1, g2
+		linkFields[5], linkFields[6], linkFields[7], linkFields[8] = g3, g4, suffix, unique
+		linkFields[9], linkFields[10], linkFields[11] = 0, reforge, upgrade
+		local last = 11
+		while last > 1 and linkFields[last] == 0 do
+			last = last - 1
 		end
-		ench, g1, g2, g3, g4, suffix, unique = "0", "0", "0", "0", "0", "0", "0"
+		body = tconcat(linkFields, ":", 1, last)
+	else
+		body = tostring(itemId)
 	end
-
-	linkFields[1], linkFields[2], linkFields[3], linkFields[4] = id, ench, g1, g2
-	linkFields[5], linkFields[6], linkFields[7], linkFields[8] = g3, g4, suffix, unique
-
-	local last = 1
-	for i = 8, 2, -1 do
-		if linkFields[i] ~= "0" then
-			last = i
-			break
-		end
-	end
-
-	local body = tconcat(linkFields, ":", 1, last)
 	if count and count > 1 then
 		body = body .. "x" .. count
 	end
@@ -181,6 +160,10 @@ local function DecodeSlot(body)
 		body = strsub(body, 1, -(#mult + 2))
 	end
 
+	local key = strmatch(body, "^k([%-:%d]+)$")
+	if key then
+		return tonumber(strmatch(key, "^(%d+)")), "keystone:" .. key, count
+	end
 	local num = 0
 	for field in body:gmatch("[^:]+") do
 		num = num + 1
@@ -189,40 +172,16 @@ local function DecodeSlot(body)
 	if num == 0 then
 		return nil
 	end
-	for i = num + 1, 8 do
+	local last = num > 9 and 11 or 9
+	for i = num + 1, last do
 		linkFields[i] = "0"
 	end
-	linkFields[9] = "0"
 
 	local id = tonumber(linkFields[1])
 	if not id then
 		return nil
 	end
-	return id, "item:" .. tconcat(linkFields, ":", 1, 9), count
-end
-
-local encodeBuffer = {}
-
-local function EncodeContainer(bag)
-	local numSlots = GetContainerNumSlots(bag) or 0
-	if numSlots == 0 then
-		return nil
-	end
-
-	local num = 1
-	encodeBuffer[1] = numSlots
-	for slot = 1, numSlots do
-		local link = GetContainerItemLink(bag, slot)
-		if link then
-			local _, count = GetContainerItemInfo(bag, slot)
-			local body = EncodeSlot(link, count)
-			if body then
-				num = num + 1
-				encodeBuffer[num] = slot .. "=" .. body
-			end
-		end
-	end
-	return tconcat(encodeBuffer, ";", 1, num)
+	return id, "item:" .. tconcat(linkFields, ":", 1, last), count
 end
 
 -- Возвращает { size = <всего слотов>, [слот] = { id, link, count } } либо nil
@@ -255,42 +214,6 @@ local function IsReagentBankReadable()
 	return (GetContainerNumSlots(REAGENTBANK_CONTAINER) or 0) > 0
 end
 
-local function SaveContainers(store, first, last, extra)
-	for bag = first, last do
-		store[bag] = EncodeContainer(bag)
-	end
-	if extra then
-		store[extra] = EncodeContainer(extra)
-	end
-end
-
-function mod:SaveBagLayout()
-	if not self.db.profile.saveLayout then
-		return
-	end
-	local snapshot = EnsureCharDB().snapshot
-	wipe(snapshot.bags)
-	SaveContainers(snapshot.bags, 0, NUM_BAG_SLOTS, KEYRING_CONTAINER)
-end
-
-function mod:SaveBankLayout()
-	if not self.db.profile.saveLayout then
-		return
-	end
-	local charDB = EnsureCharDB()
-	local snapshot = charDB.snapshot
-	local reagent = REAGENTBANK_CONTAINER and snapshot.bank[REAGENTBANK_CONTAINER]
-	wipe(snapshot.bank)
-	SaveContainers(snapshot.bank, NUM_BAG_SLOTS + 1, NUM_BAG_SLOTS + NUM_BANKBAGSLOTS, BANK_CONTAINER)
-	if REAGENTBANK_CONTAINER then
-		if IsReagentBankReadable() then
-			reagent = EncodeContainer(REAGENTBANK_CONTAINER)
-		end
-		snapshot.bank[REAGENTBANK_CONTAINER] = reagent
-	end
-	charDB.bankSeen = time()
-end
-
 local function EnsureItem(items, id)
 	local data = items[id]
 	if not data then
@@ -298,6 +221,63 @@ local function EnsureItem(items, id)
 		items[id] = data
 	end
 	return data
+end
+
+local encodeBuffer = {}
+
+local function SaveContainer(bag, field, items, store)
+	local size = GetContainerNumSlots(bag) or 0
+	local n = 1
+	encodeBuffer[1] = size
+	for slot = 1, size do
+		local id = GetContainerItemID(bag, slot)
+		if id then
+			local _, count = GetContainerItemInfo(bag, slot)
+			if items then
+				local data = EnsureItem(items, id)
+				data[field] = (data[field] or 0) + (count or 1)
+			end
+			if store then
+				n = n + 1
+				encodeBuffer[n] = slot .. "=" .. EncodeSlot(id, GetContainerItemLink(bag, slot), count)
+			end
+		end
+	end
+	if store then
+		store[bag] = size > 0 and tconcat(encodeBuffer, ";", 1, n) or nil
+	end
+end
+
+function mod:SaveBagLayout(items)
+	local store = self.db.profile.saveLayout and EnsureCharDB().snapshot.bags
+	if not store and not items then return end
+	if store then wipe(store) end
+	for bag = 0, NUM_BAG_SLOTS do
+		SaveContainer(bag, "bags", items, store)
+	end
+	SaveContainer(KEYRING_CONTAINER, "bags", items, store)
+end
+
+function mod:SaveBankLayout(items)
+	local charDB = EnsureCharDB()
+	local store = self.db.profile.saveLayout and charDB.snapshot.bank
+	if not store and not items then return end
+	if store then
+		local reagent = store[REAGENTBANK_CONTAINER]
+		wipe(store)
+		if reagent then store[REAGENTBANK_CONTAINER] = reagent end
+		charDB.bankSeen = time()
+	end
+	SaveContainer(BANK_CONTAINER, "bank", items, store)
+	for bag = NUM_BAG_SLOTS + 1, NUM_BAG_SLOTS + NUM_BANKBAGSLOTS do
+		SaveContainer(bag, "bank", items, store)
+	end
+	if IsReagentBankReadable() then
+		if items then
+			for _, data in pairs(items) do data.reagentBank = 0 end
+		end
+		SaveContainer(REAGENTBANK_CONTAINER, "reagentBank", items, store)
+	end
 end
 
 local function RemoveEmptyItems(items)
@@ -312,78 +292,31 @@ function mod:SaveMoney()
 	EnsureCharDB().money = GetMoney()
 end
 
-function mod:SaveEquipped()
-	local items = EnsureCharDB().items
-
-	for _, data in pairs(items) do
-		data.equipped = 0
-	end
-
+local function CountEquipped(items)
 	for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
-		local link = GetInventoryItemLink("player", slot)
-		if link then
-			local itemId = GetItemId(link)
-			if itemId then
-				local count = GetInventoryItemCount("player", slot) or 1
-				local data = EnsureItem(items, itemId)
-				data.equipped = data.equipped + count
-			end
+		local id = GetInventoryItemID("player", slot)
+		if id then
+			local data = EnsureItem(items, id)
+			data.equipped = data.equipped + (GetInventoryItemCount("player", slot) or 1)
 		end
 	end
+end
 
+function mod:SaveEquipped()
+	local items = EnsureCharDB().items
+	for _, data in pairs(items) do data.equipped = 0 end
+	CountEquipped(items)
 	RemoveEmptyItems(items)
 end
 
 function mod:SaveBagItems()
 	local items = EnsureCharDB().items
-
 	for _, data in pairs(items) do
-		data.bags = 0
-		data.equipped = 0
+		data.bags, data.equipped = 0, 0
 	end
-
-	for bag = 0, NUM_BAG_SLOTS do
-		local numSlots = GetContainerNumSlots(bag)
-		for slot = 1, numSlots do
-			local link = GetContainerItemLink(bag, slot)
-			if link then
-				local itemId = GetItemId(link)
-				if itemId then
-					local _, count = GetContainerItemInfo(bag, slot)
-					local data = EnsureItem(items, itemId)
-					data.bags = data.bags + (count or 1)
-				end
-			end
-		end
-	end
-
-	local keySlots = GetContainerNumSlots(KEYRING_CONTAINER)
-	for slot = 1, keySlots do
-		local link = GetContainerItemLink(KEYRING_CONTAINER, slot)
-		if link then
-			local itemId = GetItemId(link)
-			if itemId then
-				local _, count = GetContainerItemInfo(KEYRING_CONTAINER, slot)
-				local data = EnsureItem(items, itemId)
-				data.bags = data.bags + (count or 1)
-			end
-		end
-	end
-
-	for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
-		local link = GetInventoryItemLink("player", slot)
-		if link then
-			local itemId = GetItemId(link)
-			if itemId then
-				local count = GetInventoryItemCount("player", slot) or 1
-				local data = EnsureItem(items, itemId)
-				data.equipped = data.equipped + count
-			end
-		end
-	end
-
+	self:SaveBagLayout(items)
+	CountEquipped(items)
 	RemoveEmptyItems(items)
-	self:SaveBagLayout()
 end
 
 local function IsBankReadable()
@@ -395,7 +328,7 @@ local function IsBankReadable()
 		return true
 	end
 	for slot = 1, numSlots do
-		if GetContainerItemLink(BANK_CONTAINER, slot) then
+		if GetContainerItemID(BANK_CONTAINER, slot) then
 			return true
 		end
 	end
@@ -418,89 +351,19 @@ function mod:SaveBankItems()
 		data.bank = 0
 	end
 
-	local numSlots = GetContainerNumSlots(BANK_CONTAINER)
-	for slot = 1, numSlots do
-		local link = GetContainerItemLink(BANK_CONTAINER, slot)
-		if link then
-			local itemId = GetItemId(link)
-			if itemId then
-				local _, count = GetContainerItemInfo(BANK_CONTAINER, slot)
-				local data = EnsureItem(items, itemId)
-				data.bank = data.bank + (count or 1)
-			end
-		end
-	end
-
-	for bag = NUM_BAG_SLOTS + 1, NUM_BAG_SLOTS + NUM_BANKBAGSLOTS do
-		local numSlots = GetContainerNumSlots(bag)
-		for slot = 1, numSlots do
-			local link = GetContainerItemLink(bag, slot)
-			if link then
-				local itemId = GetItemId(link)
-				if itemId then
-					local _, count = GetContainerItemInfo(bag, slot)
-					local data = EnsureItem(items, itemId)
-					data.bank = data.bank + (count or 1)
-				end
-			end
-		end
-	end
-
-	if IsReagentBankReadable() then
-		for _, data in pairs(items) do
-			data.reagentBank = 0
-		end
-		for slot = 1, GetContainerNumSlots(REAGENTBANK_CONTAINER) do
-			local link = GetContainerItemLink(REAGENTBANK_CONTAINER, slot)
-			if link then
-				local itemId = GetItemId(link)
-				if itemId then
-					local _, count = GetContainerItemInfo(REAGENTBANK_CONTAINER, slot)
-					local data = EnsureItem(items, itemId)
-					data.reagentBank = (data.reagentBank or 0) + (count or 1)
-				end
-			end
-		end
-	end
-
+	self:SaveBankLayout(items)
 	RemoveEmptyItems(items)
-	self:SaveBankLayout()
 end
 
 function mod:SaveCurrencies()
-	local size = GetCurrencyListSize()
-	if not size or size == 0 then
-		return
-	end
-
-	local charDB = EnsureCharDB()
-	wipe(charDB.currencies)
-
-	local collapsed = {}
-	local index = 0
-	repeat
-		index = index + 1
-		local name, isHeader, isExpanded, _, _, count, _, _, itemID = GetCurrencyListInfo(index)
-		if name then
-			if isHeader then
-				if not isExpanded then
-					tinsert(collapsed, 1, index)
-					ExpandCurrencyList(index, 1)
-					size = GetCurrencyListSize()
-				end
-			else
-				if itemID and count and count > 0 then
-					charDB.currencies[itemID] = {
-						count = count,
-						name = name,
-					}
-				end
-			end
+	local list = addon.GetCurrencies()
+	if not list then return end
+	local currencies = EnsureCharDB().currencies
+	wipe(currencies)
+	for _, data in ipairs(list) do
+		if data.id and data.count > 0 then
+			currencies[data.id] = { count = data.count, name = data.name }
 		end
-	until index >= size
-
-	for _, i in ipairs(collapsed) do
-		ExpandCurrencyList(i, 0)
 	end
 end
 
@@ -615,7 +478,7 @@ function mod:AddItemOwners(tooltip, itemLink)
 		return
 	end
 
-	local itemId = GetItemId(itemLink)
+	local itemId = addon.GetItemIdFromLink(itemLink)
 	if not itemId then
 		return
 	end
@@ -736,8 +599,6 @@ function mod:AddCurrencyTooltip(tooltip, currencyId)
 	end
 end
 
-local bankUpdateTimer
-local currencyUpdateTimer
 local bankOpen = false
 
 local function PrepareBankButtons()
@@ -766,71 +627,49 @@ function mod:OnEnable()
 	currentRealm = GetRealmName()
 	currentClass = select(2, UnitClass("player"))
 
+	entriesDirty = true
 	MigrateDB()
 
 	self:SaveMoney()
 	self:SaveBagItems()
 	self:SaveCurrencies()
 	EnsureCharDB().lastSeen = time()
-	self:ScheduleTimer(PrepareBankButtons, 0.5)
+	self:After(0.5, PrepareBankButtons)
 
-	self:RegisterBucketEvent("BAG_UPDATE", 0.2, "OnBagUpdate")
-	self:RegisterEvent("PLAYER_MONEY", "OnMoneyUpdate")
-	self:RegisterEvent("BANKFRAME_OPENED", "OnBankOpened")
-	self:RegisterEvent("BANKFRAME_CLOSED", "OnBankClosed")
-	self:RegisterEvent("PLAYERBANKSLOTS_CHANGED", "OnBankChanged")
-	self:RegisterEvent("PLAYERBANKBAGSLOTS_CHANGED", "OnBankChanged")
-	self:RegisterEvent("CURRENCY_DISPLAY_UPDATE", "OnCurrencyUpdate")
-	self:RegisterEvent("KNOWN_CURRENCY_TYPES_UPDATE", "OnCurrencyUpdate")
-	self:RegisterEvent("PLAYER_LOGOUT", "OnLogout")
-	self:RegisterBucketEvent("UNIT_INVENTORY_CHANGED", 0.2, "OnEquipmentChanged")
-
-	if not self.hooked then
-		addon:RegisterItemTooltipHandler(function(tt, itemLink)
-			if mod:IsEnabled() and itemLink then
-				mod:AddItemOwners(tt, itemLink)
-			end
+	self:Listen("AdiBags_BagsUpdated", "OnBagUpdate")
+	self:On("PLAYER_MONEY", "OnMoneyUpdate")
+	self:On("BANKFRAME_OPENED", "OnBankOpened")
+	self:On("BANKFRAME_CLOSED", "OnBankClosed")
+	self:On("PLAYERBANKSLOTS_CHANGED", "OnBankChanged")
+	self:On("PLAYERBANKBAGSLOTS_CHANGED", "OnBankChanged")
+	self:On("CURRENCY_DISPLAY_UPDATE", "OnCurrencyUpdate")
+	self:On("KNOWN_CURRENCY_TYPES_UPDATE", "OnCurrencyUpdate")
+	self:On("PLAYER_LOGOUT", "OnLogout")
+	self:OnUnit("UNIT_INVENTORY_CHANGED", "player", nil, function()
+		self:Timer("equipment", 0.2, "SaveEquipped")
+	end)
+	self:Listen("AdiBags_TooltipItem", function(_, tt, itemLink)
+		self:AddItemOwners(tt, itemLink)
+	end)
+	if GameTooltip.SetCurrencyToken then
+		self:Hook(GameTooltip, "SetCurrencyToken", function(tt, index)
+			local currencyID = addon.GetCurrencyID(index)
+			if currencyID then self:AddCurrencyTooltip(tt, currencyID) end
 		end)
-
-		hooksecurefunc(GameTooltip, "SetCurrencyToken", function(tt, index)
-			if not mod:IsEnabled() then
-				return
-			end
-			local itemID = select(9, GetCurrencyListInfo(index))
-			if itemID then
-				mod:AddCurrencyTooltip(tt, itemID)
-			end
+	end
+	if GameTooltip.SetBackpackToken and GetBackpackCurrencyInfo then
+		self:Hook(GameTooltip, "SetBackpackToken", function(tt, id)
+			local currencyID = select(4, GetBackpackCurrencyInfo(id))
+			if currencyID then self:AddCurrencyTooltip(tt, currencyID) end
 		end)
-
-		if GameTooltip.SetBackpackToken and GetBackpackCurrencyInfo then
-			hooksecurefunc(GameTooltip, "SetBackpackToken", function(tt, id)
-				if not mod:IsEnabled() then
-					return
-				end
-				local itemID = select(5, GetBackpackCurrencyInfo(id))
-				if itemID then
-					mod:AddCurrencyTooltip(tt, itemID)
-				end
-			end)
-		end
-
-		self.hooked = true
 	end
 end
 
 function mod:OnDisable()
-	if bankUpdateTimer then
-		self:CancelTimer(bankUpdateTimer)
-		bankUpdateTimer = nil
-	end
-	if currencyUpdateTimer then
-		self:CancelTimer(currencyUpdateTimer)
-		currencyUpdateTimer = nil
-	end
 	bankOpen = false
 end
 
-function mod:OnBagUpdate(bagIds)
+function mod:OnBagUpdate(_, bagIds)
 	local bags, bank
 	for bag in pairs(bagIds) do
 		if addon.BAG_IDS.BANK_ALL[bag] then
@@ -851,39 +690,13 @@ function mod:OnMoneyUpdate()
 	self:SaveMoney()
 end
 
-local function ScheduleBankSave()
-	if bankUpdateTimer then
-		mod:CancelTimer(bankUpdateTimer)
-	end
-	bankUpdateTimer = mod:ScheduleTimer(function()
-		bankUpdateTimer = nil
-		mod:SaveBankItems()
-	end, 0.3)
-end
-
 function mod:OnBankOpened()
 	bankOpen = true
-	ScheduleBankSave()
-end
-
-if REAGENTBANK_CONTAINER then
-	local frame = _G.CreateFrame("Frame")
-	if frame.RegisterCustomEvent then
-		frame:SetScript("OnEvent", function()
-			if bankOpen then
-				ScheduleBankSave()
-			end
-		end)
-		frame:RegisterCustomEvent("PLAYERREAGENTBANKSLOTS_CHANGED")
-		frame:RegisterCustomEvent("REAGENTBANK_UPDATE")
-	end
+	self:OnBankChanged()
 end
 
 function mod:OnBankClosed()
-	if bankUpdateTimer then
-		self:CancelTimer(bankUpdateTimer)
-		bankUpdateTimer = nil
-	end
+	self:Cancel("bank")
 	if bankOpen then
 		self:SaveBankItems()
 		bankOpen = false
@@ -894,23 +707,11 @@ function mod:OnBankChanged()
 	if not bankOpen then
 		return
 	end
-	ScheduleBankSave()
+	self:Timer("bank", 0.3, "SaveBankItems")
 end
 
 function mod:OnCurrencyUpdate()
-	if currencyUpdateTimer then
-		self:CancelTimer(currencyUpdateTimer)
-	end
-	currencyUpdateTimer = self:ScheduleTimer(function()
-		currencyUpdateTimer = nil
-		mod:SaveCurrencies()
-	end, 1.0)
-end
-
-function mod:OnEquipmentChanged(units)
-	if units["player"] then
-		self:SaveEquipped()
-	end
+	self:Timer("currency", 1, "SaveCurrencies")
 end
 
 function mod:OnLogout()
@@ -998,7 +799,7 @@ function mod:GetOptions()
 						mod.db.global.realms[realm] = nil
 					end
 					entriesDirty = true
-					addon:SendMessage("AdiBags_CharacterDataDeleted", name, realm)
+					addon:Emit("AdiBags_CharacterDataDeleted", name, realm)
 				end
 			end,
 			confirm = function(_, key)

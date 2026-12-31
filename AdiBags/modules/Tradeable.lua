@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -20,7 +21,7 @@ local tonumber = _G.tonumber
 local wipe = _G.wipe
 --GLOBALS>
 
-local mod = addon:RegisterFilter("Tradeable", 100, "AceEvent-3.0", "AceTimer-3.0")
+local mod = addon:RegisterFilter("Tradeable", 100)
 mod.uiName = L["Tradeable items"]
 mod.uiDesc =
 	L["Group bind-on-pickup items that can still be traded to other eligible raid members, and optionally show the time left."]
@@ -88,8 +89,8 @@ local QueueTradeScan, CancelTradeScans = addon:CreateWorkQueue(function(guid, sl
 	end
 	cache[guid] = false
 end, function()
-	mod:SendMessage("AdiBags_FiltersChanged")
-end)
+	mod:Emit("AdiBags_FiltersChanged")
+end, mod)
 
 local function GetTradeRemaining(bag, slot)
 	if not (bag and slot and GetContainerItemGUID) then
@@ -174,19 +175,15 @@ function mod:OnEnable()
 	addon:SetCategoryOrder(TRADEABLE, TRADEABLE_ORDER)
 	wipe(cache)
 	wipe(cacheBag)
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
-	self.refreshTimer = self:ScheduleRepeatingTimer("Refresh", REFRESH_INTERVAL)
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
+	self:Every(REFRESH_INTERVAL, "Refresh")
+	self:Emit("AdiBags_UpdateAllButtons")
 
 	addon.filterProto.OnEnable(self)
 end
 
 function mod:OnDisable()
 	CancelTradeScans()
-	if self.refreshTimer then
-		self:CancelTimer(self.refreshTimer)
-		self.refreshTimer = nil
-	end
 	for _, text in pairs(self.texts or {}) do
 		text:Hide()
 	end
@@ -211,7 +208,7 @@ function mod:Refresh()
 		end
 	end
 	if expired then
-		self:SendMessage("AdiBags_FiltersChanged")
+		self:Emit("AdiBags_FiltersChanged")
 	end
 	addon:RefreshButtonModule(self)
 end
@@ -260,8 +257,8 @@ function mod:GetOptions()
 		Set(info, ...)
 		wipe(cache)
 		wipe(cacheBag)
-		mod:SendMessage("AdiBags_FiltersChanged")
-		mod:SendMessage("AdiBags_UpdateAllButtons")
+		mod:Emit("AdiBags_FiltersChanged")
+		mod:Emit("AdiBags_UpdateAllButtons")
 	end
 
 	return {

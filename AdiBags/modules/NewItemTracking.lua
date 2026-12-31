@@ -1,7 +1,8 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
-local mod = addon:RegisterFilter("NewItem", 100, "AceEvent-3.0", "AceBucket-3.0", "AceTimer-3.0")
+local mod = addon:RegisterFilter("NewItem", 100)
 mod.uiName = L["Track new items"]
 mod.uiDesc =
 	L['Track new items in each bag, displaying a glowing aura over them and putting them in a special section. "New" status can be reset by clicking on the small "N" button at top left of bags.']
@@ -41,7 +42,7 @@ function mod:OnEnable()
 		end
 	end
 
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
 
 	addon.filterProto.OnEnable(self)
 end
@@ -73,9 +74,16 @@ local function ResetButton_OnClick(button)
 	PlaySound("igMainMenuOptionCheckBoxOn")
 	if ClearAllNewItems then
 		ClearAllNewItems()
-		addon:UpdateFilters()
+	elseif IsNewItem and C_NewItems.RemoveNewItem then
+		for bag in pairs(addon.BAG_IDS.BAGS) do
+			for slot = 1, _G.GetContainerNumSlots(bag) do
+				if IsNewItem(bag, slot) then C_NewItems.RemoveNewItem(bag, slot) end
+			end
+		end
 	end
-	mod:SendMessage("AdiBags_NewItemReset")
+	addon:UpdateFilters()
+	addon:RefreshButtonModule(mod)
+	mod:Emit("AdiBags_NewItemReset")
 end
 
 function mod:OnBagFrameCreated(bag)
@@ -146,7 +154,6 @@ end
 --------------------------------------------------------------------------------
 
 glows = setmetatable({}, { __mode = "k" })
-local hookedButtons = setmetatable({}, { __mode = "k" })
 
 local function Glow_Update(glow)
 	glow:SetScale(mod.db.profile.glowScale)
@@ -194,15 +201,14 @@ function mod:UpdateButton(event, button)
 	if button.preview then
 		return
 	end
-	if not hookedButtons[button] then
-		button:HookScript("OnEnter", Button_OnEnter)
-		hookedButtons[button] = true
-	end
-
 	local glow = glows[button]
 	local isNew = IsNewItemSlot(button.bag, button.slot)
 
 	if mod.db.profile.showGlow and isNew then
+		if not self.state[button] then
+			self:HookScript(button, "OnEnter", Button_OnEnter)
+			self.state[button] = true
+		end
 		if not glow then
 			glow = CreateGlow(button)
 		end

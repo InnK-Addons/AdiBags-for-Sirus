@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 local _G = _G
@@ -9,7 +10,7 @@ local IsBoundByGUID = C_Item and C_Item.IsBoundByGUID
 local pairs = _G.pairs
 local select = _G.select
 
-local mod = addon:NewModule("BoEIndicator", "AceEvent-3.0")
+local mod = addon:NewModule("BoEIndicator")
 mod.uiName = L["BoE indicator"]
 mod.uiDesc = L["Displays a 'BoE' tag on equipment that is not bound to your character yet."]
 
@@ -24,8 +25,8 @@ function mod:OnInitialize()
 end
 
 function mod:OnEnable()
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
+	self:Emit("AdiBags_UpdateAllButtons")
 end
 
 function mod:OnDisable()
@@ -93,7 +94,7 @@ function mod:GetOptions()
 			set = function(_, r, g, b, a)
 				local c = mod.db.profile.color
 				c.r, c.g, c.b, c.a = r, g, b, a
-				mod:SendMessage("AdiBags_UpdateAllButtons")
+				mod:Emit("AdiBags_UpdateAllButtons")
 			end,
 		},
 	},

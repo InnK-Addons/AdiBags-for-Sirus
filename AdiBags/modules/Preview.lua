@@ -1,18 +1,16 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
 local _G = _G
 local C_Item = _G.C_Item
-local C_Timer = _G.C_Timer
 local CloseMenus = _G.CloseMenus
 local CreateFrame = _G.CreateFrame
 local date = _G.date
 local EasyMenu = _G.EasyMenu
 local format = _G.format
 local GameFontNormal = _G.GameFontNormal
-local GetItemInfo = _G.GetItemInfo
-local GetItemInfoInstant = _G.GetItemInfoInstant
 local ipairs = _G.ipairs
 local pairs = _G.pairs
 local PlaySound = _G.PlaySound
@@ -27,7 +25,7 @@ local GetSlotId = addon.GetSlotId
 local BAG_INSET = addon.BAG_INSET
 local BANNER_HEIGHT = 16
 
-local mod = addon:NewModule("Preview", "AceEvent-3.0")
+local mod = addon:NewModule("Preview")
 mod.uiName = L["Bag preview"]
 mod.uiDesc = L["Show bags and bank of another character."]
 
@@ -81,15 +79,7 @@ function previewProto:FilterSlot(slotData)
 	return section, category, filterName, false
 end
 
-local function ReadItemInfo(slotData)
-	local name, _, quality, iLevel, reqLevel, class, subclass, maxStack, equipSlot, texture, vendorPrice =
-		GetItemInfo(slotData.link)
-	slotData.name, slotData.quality, slotData.iLevel, slotData.reqLevel, slotData.class, slotData.subclass, slotData.equipSlot, slotData.texture, slotData.vendorPrice =
-		name, quality, iLevel, reqLevel, class, subclass, equipSlot, texture, vendorPrice
-	slotData.classID, slotData.subclassID = select(6, GetItemInfoInstant(slotData.itemId))
-	slotData.maxStack = maxStack or 1
-	return name
-end
+local ReadItemInfo = addon.ReadItemInfo
 
 function previewProto:UpdateContent(bag)
 	local added, removed, changed = self.added, self.removed, self.changed
@@ -199,6 +189,7 @@ function previewProto:Rebuild()
 end
 
 function previewProto:OnShow()
+	self:BindContainer()
 	PlaySound("igBackPackOpen")
 	self:ResumeUpdates()
 	layeredProto.OnShow(self)
@@ -362,11 +353,10 @@ local function CreatePreviewFrame()
 	frame:UpdateSkin()
 	frame:SetScale(addon.db.profile.scale)
 
-	addon:SendMessage("AdiBags_PreviewFrameCreated", frame)
+	addon:Emit("AdiBags_PreviewFrameCreated", frame)
 	return frame
 end
 
-local itemInfoFrame = CreateFrame("Frame")
 local refreshScheduled, refreshAttempts
 
 local function FlushItemInfo()
@@ -378,7 +368,7 @@ local function FlushItemInfo()
 	if frame:RefreshItemInfo() and refreshAttempts < 5 then
 		refreshAttempts = refreshAttempts + 1
 		refreshScheduled = true
-		C_Timer:After(0.5, FlushItemInfo)
+		mod:Timer("itemInfo", 0.5, FlushItemInfo)
 	end
 end
 
@@ -389,11 +379,8 @@ local function ScheduleItemInfoRefresh()
 	end
 	refreshScheduled = true
 	refreshAttempts = 0
-	C_Timer:After(0.3, FlushItemInfo)
+	mod:Timer("itemInfo", 0.3, FlushItemInfo)
 end
-
-itemInfoFrame:RegisterCustomEvent("GET_ITEM_INFO_RECEIVED")
-itemInfoFrame:SetScript("OnEvent", ScheduleItemInfoRefresh)
 
 function mod:GetFrame()
 	if not self.frame then
@@ -416,7 +403,7 @@ function mod:Open(name, realm, section)
 	frame:SetScale(addon.db.profile.scale)
 	frame.Anchor:ApplySettings()
 	frame:SetPreviewData(name, realm, section, data)
-	addon:SendMessage("AdiBags_PreviewOpened", frame)
+	addon:Emit("AdiBags_PreviewOpened", frame)
 	frame:Show()
 	ScheduleItemInfoRefresh()
 end
@@ -425,7 +412,7 @@ function mod:Close()
 	if self.frame and self.frame:IsShown() then
 		CloseMenus()
 		self.frame:Hide()
-		addon:SendMessage("AdiBags_PreviewClosed", self.frame)
+		addon:Emit("AdiBags_PreviewClosed", self.frame)
 		return true
 	end
 end
@@ -580,16 +567,18 @@ function mod:OnInitialize()
 end
 
 function mod:OnEnable()
+	self:On("GET_ITEM_INFO_RECEIVED", ScheduleItemInfoRefresh)
 	addon:HookBagFrameCreation(self, "OnBagFrameCreated")
 	if self.headerButton then
 		self.headerButton:Show()
 	end
-	self:RegisterEvent("PLAYER_REGEN_DISABLED")
-	self:RegisterEvent("PLAYER_LEAVING_WORLD", "Close")
-	self:RegisterMessage("AdiBags_CharacterDataDeleted", "OnCharacterDataDeleted")
+	self:On("PLAYER_REGEN_DISABLED", "PLAYER_REGEN_DISABLED")
+	self:On("PLAYER_LEAVING_WORLD", "Close")
+	self:Listen("AdiBags_CharacterDataDeleted", "OnCharacterDataDeleted")
 end
 
 function mod:OnDisable()
+	refreshScheduled = nil
 	self:Close()
 	if self.headerButton then
 		self.headerButton:Hide()

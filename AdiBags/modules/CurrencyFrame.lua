@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -7,16 +8,15 @@ local CreateFrame = _G.CreateFrame
 local ExpandCurrencyList = _G.ExpandCurrencyList
 local format = _G.format
 local GetCurrencyListInfo = _G.GetCurrencyListInfo
+local GetCurrencyListLink = _G.GetCurrencyListLink
 local GetCurrencyListSize = _G.GetCurrencyListSize
-local hooksecurefunc = _G.hooksecurefunc
 local ipairs = _G.ipairs
 local IsAddOnLoaded = _G.IsAddOnLoaded
-local tinsert = _G.tinsert
 local wipe = _G.wipe
 local GameTooltip = _G.GameTooltip
 --GLOBALS>
 
-local mod = addon:NewModule("CurrencyFrame", "AceEvent-3.0")
+local mod = addon:NewModule("CurrencyFrame")
 mod.uiName = L["Currency"]
 mod.uiDesc = L["Display character currency at bottom left of the backpack."]
 
@@ -33,35 +33,25 @@ function mod:OnEnable()
 	if self.widget then
 		self.widget:Show()
 	end
-	self:RegisterEvent("KNOWN_CURRENCY_TYPES_UPDATE", "Update")
-	self:RegisterEvent("CURRENCY_DISPLAY_UPDATE", "Update")
-	self:RegisterEvent("HONOR_CURRENCY_UPDATE", "Update")
-	if not self.hooked then
-		if _G.TokenFrame_Update then
-			hooksecurefunc("TokenFrame_Update", function()
-				self:Update()
-			end)
-			self.hooked = true
-		elseif IsAddOnLoaded("Blizzard_TokenUI") then
-			self:ADDON_LOADED("OnEnable", "Blizzard_TokenUI")
-		else
-			self:RegisterEvent("ADDON_LOADED")
-		end
+	self:On("KNOWN_CURRENCY_TYPES_UPDATE", "Update")
+	self:On("CURRENCY_DISPLAY_UPDATE", "Update")
+	self:On("CURRENCY_WEEK_LIMIT_UPDATE", "Update")
+	self:On("HONOR_CURRENCY_UPDATE", "Update")
+	if _G.TokenFrame_Update then
+		self:Hook("TokenFrame_Update", "Update")
+	elseif not IsAddOnLoaded("Blizzard_TokenUI") then
+		self:On("ADDON_LOADED", "ADDON_LOADED")
 	end
 	self:Update()
 end
 
 function mod:ADDON_LOADED(_, name)
-	if name ~= "Blizzard_TokenUI" then
-		return
+	if name ~= "Blizzard_TokenUI" then return end
+	self:Off("ADDON_LOADED")
+	if _G.TokenFrame_Update then
+		self:Hook("TokenFrame_Update", "Update")
 	end
-	self:UnregisterEvent("ADDON_LOADED")
-	if not self.hooked and _G.TokenFrame_Update then
-		hooksecurefunc("TokenFrame_Update", function()
-			self:Update()
-		end)
-		self.hooked = true
-	end
+	self:Update()
 end
 
 function mod:OnDisable()
@@ -84,8 +74,8 @@ local function CurrencyButton_OnEnter(self)
 	GameTooltip:ClearLines()
 	GameTooltip:AddDoubleLine(data.left, data.right, 1, 1, 1, 1, 1, 1)
 	local crossChar = addon:GetModule("CrossCharacter", true)
-	if crossChar and crossChar:IsEnabled() and data.itemID then
-		crossChar:AddCurrencyTooltip(GameTooltip, data.itemID)
+	if crossChar and crossChar:IsEnabled() and data.currencyID then
+		crossChar:AddCurrencyTooltip(GameTooltip, data.currencyID)
 	end
 	GameTooltip:Show()
 end
@@ -124,61 +114,62 @@ function mod:OnBagFrameCreated(bag)
 	self:Update()
 end
 
-local collapse = {}
--- 3.3.5a ExpandCurrencyList rejects booleans, it wants 1/0.
-local function RestoreCollapsed()
-	for i, index in ipairs(collapse) do
-		ExpandCurrencyList(index, 0)
-	end
-	wipe(collapse)
+function addon.GetCurrencyID(index)
+	local link = GetCurrencyListLink(index)
+	local id = link and link:match("currency:(%d+)")
+	return tonumber(id)
 end
 
-local IterateCurrencies
-do
-	local function iterator(collapse, index)
-		if not index then
-			return
-		end
-		repeat
-			index = index + 1
-			local name, isHeader, isExpanded, isUnused, isWatched, count, extraCurrencyType, icon, itemID =
-				GetCurrencyListInfo(index)
-			if name then
-				if isHeader then
-					if not isExpanded then
-						tinsert(collapse, 1, index)
-						ExpandCurrencyList(index, 1)
-					end
-				else
-					return index,
-						name,
-						isHeader,
-						isExpanded,
-						isUnused,
-						isWatched,
-						count,
-						extraCurrencyType,
-						icon,
-						itemID
-				end
+local currencies, collapsed = {}, {}
+local reading
+
+local function ReadList(size)
+	local index, n = 1, 0
+	while index <= size do
+		local name, header, expanded, _, _, count, icon = GetCurrencyListInfo(index)
+		if header then
+			if not expanded then
+				collapsed[#collapsed + 1] = index
+				ExpandCurrencyList(index, 1)
+				size = GetCurrencyListSize()
 			end
-		until index > GetCurrencyListSize()
-		RestoreCollapsed()
+		elseif name then
+			n = n + 1
+			local data = currencies[n] or {}
+			data.id, data.name, data.count, data.icon = addon.GetCurrencyID(index), name, count or 0, icon
+			currencies[n] = data
+		end
+		index = index + 1
 	end
-
-	function IterateCurrencies()
-		wipe(collapse)
-		return iterator, collapse, 0
-	end
+	for i = n + 1, #currencies do currencies[i] = nil end
 end
 
-local updating
-local function DoUpdate(self)
+function addon.GetCurrencies()
+	if reading then return end
+	local size = GetCurrencyListSize()
+	if not size or size == 0 then return end
+	reading = true
+	local ok, err = pcall(ReadList, size)
+	for i = #collapsed, 1, -1 do
+		local restored, restoreError = pcall(ExpandCurrencyList, collapsed[i], 0)
+		collapsed[i] = nil
+		if not restored then ok, err = false, restoreError end
+	end
+	reading = nil
+	if not ok then error(err, 0) end
+	return currencies
+end
+
+function mod:Update()
+	if not self:IsEnabled() or not self.widget then return end
+	local list = addon.GetCurrencies()
+	if not list then return end
 	local btnIndex = 0
 	local totalWidth = 0
 
-	for i, name, _, _, _, _, count, extraCurrencyType, icon, itemID in IterateCurrencies() do
-		if self.db.profile.shown[name] then
+	for _, data in ipairs(list) do
+		local name, count, icon, currencyID = data.name, data.count, data.icon, data.id
+		if icon and self.db.profile.shown[name] then
 			btnIndex = btnIndex + 1
 			local btn = GetOrCreateCurrencyButton(self.widget, btnIndex)
 
@@ -188,12 +179,13 @@ local function DoUpdate(self)
 			local strWidth = btn.fs:GetStringWidth()
 			local btnWidth = math.max(strWidth, 10) + 8
 			btn:SetWidth(btnWidth)
-			btn:ClearAndSetPoint("LEFT", self.widget, "LEFT", totalWidth, 0)
+			btn:ClearAllPoints()
+			btn:SetPoint("LEFT", self.widget, "LEFT", totalWidth, 0)
 			btn:Show()
 
 			local limitText = count
-			if itemID and _G.C_CurrencyInfo and _G.C_CurrencyInfo.GetCurrencyInfo then
-				local _, _, _, earnedThisWeek, weeklyMax, maxQuantity = _G.C_CurrencyInfo.GetCurrencyInfo(itemID)
+			if currencyID then
+				local _, _, _, earnedThisWeek, weeklyMax, maxQuantity = _G.C_CurrencyInfo.GetCurrencyInfo(currencyID)
 				if weeklyMax and weeklyMax > 0 then
 					limitText = format(
 						"%s / %s (Неделя: %s / %s)",
@@ -210,7 +202,7 @@ local function DoUpdate(self)
 				left = format(CURRENCY_STRING, icon, name),
 				right = limitText,
 				name = name,
-				itemID = itemID,
+				currencyID = currencyID,
 			}
 
 			totalWidth = totalWidth + btnWidth
@@ -226,28 +218,12 @@ local function DoUpdate(self)
 	self.widget:Show()
 end
 
-function mod:Update()
-	if not self:IsEnabled() or not self.widget or updating then
-		return
-	end
-	updating = true
-	local ok, err = pcall(DoUpdate, self)
-	local restored, restoreErr = pcall(RestoreCollapsed)
-	updating = false
-	if not ok then
-		addon:Debug("CurrencyFrame update failed", err)
-	end
-	if not restored then
-		addon:Debug("CurrencyFrame collapse restore failed", restoreErr)
-	end
-end
-
 function mod:GetOptions()
 	local values = {}
 	local function GetValueList()
 		wipe(values)
-		for i, name in IterateCurrencies() do
-			values[name] = name
+		for _, data in ipairs(addon.GetCurrencies() or {}) do
+			values[data.name] = data.name
 		end
 		return values
 	end
@@ -256,6 +232,7 @@ function mod:GetOptions()
 		shown = {
 			name = L["Currencies to show"],
 			type = "multiselect",
+			width = "full",
 			order = 10,
 			values = GetValueList,
 			set = function(info, ...)

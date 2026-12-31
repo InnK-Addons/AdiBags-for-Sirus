@@ -1,10 +1,10 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
 local _G = _G
 local C_TransmogCollection = _G.C_TransmogCollection
-local C_Timer = _G.C_Timer
 local CreateFrame = _G.CreateFrame
 local GetItemInfo = _G.GetItemInfo
 local next = _G.next
@@ -20,7 +20,7 @@ local SEED_DELAY = 0.02
 local SEED_FALLBACK = 3
 local REFRESH_DELAY = 0.3
 
-local mod = addon:NewModule("Transmog", "AceEvent-3.0")
+local mod = addon:NewModule("Transmog")
 mod.uiName = L["Uncollected appearances"]
 mod.uiDesc = L["Mark equipment whose appearance is not collected yet."]
 
@@ -53,11 +53,12 @@ local function FinishCategory(category)
 	if not category or inFlight ~= category then
 		return
 	end
+	mod:Cancel("seedFallback")
 	inFlight = nil
 	readyCategories[category] = true
 	if next(seedQueue) and not seedScheduled then
 		seedScheduled = true
-		C_Timer:After(SEED_DELAY, FlushSeedQueue)
+		mod:Timer("seed", SEED_DELAY, FlushSeedQueue)
 	end
 end
 
@@ -66,7 +67,7 @@ local function ScheduleRefresh()
 		return
 	end
 	refreshScheduled = true
-	C_Timer:After(REFRESH_DELAY, function()
+	mod:Timer("refresh", REFRESH_DELAY, function()
 		refreshScheduled = nil
 		FinishCategory(inFlight)
 		addon:RefreshButtonModule(mod)
@@ -88,7 +89,7 @@ function FlushSeedQueue()
 	end
 	inFlight = category
 	C_TransmogCollection.SetSearchAndFilterCategory(category)
-	C_Timer:After(SEED_FALLBACK, function()
+	mod:Timer("seedFallback", SEED_FALLBACK, function()
 		if inFlight == category then
 			FinishCategory(category)
 			addon:RefreshButtonModule(mod)
@@ -108,7 +109,7 @@ local function RequestCategory(category)
 	tinsert(seedQueue, category)
 	if not seedScheduled then
 		seedScheduled = true
-		C_Timer:After(SEED_DELAY, FlushSeedQueue)
+		mod:Timer("seed", SEED_DELAY, FlushSeedQueue)
 	end
 end
 
@@ -170,7 +171,8 @@ local function UpdateBadgeLayout()
 	local settings = mod.db.profile
 	for _, badge in pairs(badges) do
 		badge:SetSize(settings.size, settings.size)
-		badge:ClearAndSetPoint(settings.anchor, badge:GetParent(), settings.offsetX, settings.offsetY)
+		badge:ClearAllPoints()
+		badge:SetPoint(settings.anchor, badge:GetParent(), settings.offsetX, settings.offsetY)
 	end
 end
 
@@ -185,20 +187,17 @@ local function CreateBadge(button)
 end
 
 function mod:OnEnable()
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
-	if not self.hooked then
-		addon:RegisterItemTooltipHandler(function(tt)
-			if self:IsEnabled() then
-				self:CleanTooltip(tt)
-			end
-		end)
-		self.hooked = true
-	end
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
+	self:Listen("AdiBags_TooltipItem", function(_, tt) self:CleanTooltip(tt) end)
+	self:On("TRANSMOG_COLLECTION_UPDATED", ScheduleRefresh)
+	self:On("TRANSMOG_SEARCH_UPDATED", ScheduleRefresh)
 	addon:RefreshButtonModule(self)
 	UpdateBadgeLayout()
 end
 
 function mod:OnDisable()
+	seedScheduled, refreshScheduled, inFlight = nil, nil, nil
+	wipe(seedQueue)
 	for _, badge in pairs(badges) do
 		badge:Hide()
 	end
@@ -307,12 +306,3 @@ function mod:GetOptions()
 	},
 		addon:GetOptionHandler(self)
 end
-
-local stateFrame = CreateFrame("Frame")
-stateFrame:RegisterCustomEvent("TRANSMOG_COLLECTION_UPDATED")
-stateFrame:RegisterCustomEvent("TRANSMOG_SEARCH_UPDATED")
-stateFrame:SetScript("OnEvent", function()
-	if mod:IsEnabled() then
-		ScheduleRefresh()
-	end
-end)

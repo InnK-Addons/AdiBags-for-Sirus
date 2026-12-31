@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 local safecall = addon.safecall
 
@@ -12,7 +13,6 @@ local pairs = _G.pairs
 local print = _G.print
 local select = _G.select
 local setmetatable = _G.setmetatable
-local SlashCmdList = _G.SlashCmdList
 local tostring = _G.tostring
 --GLOBALS>
 
@@ -21,6 +21,8 @@ local tostring = _G.tostring
 --------------------------------------------------------------------------------
 
 local classes = {}
+local staging = CreateFrame("Frame")
+staging:Hide()
 
 local function Meta_ToString(self)
 	return self:ToString()
@@ -28,10 +30,11 @@ end
 
 local function Class_Create(class, ...)
 	class.serial = class.serial + 1
-	local self = CreateFrame(class.frameType, addonName .. class.name .. class.serial, nil, class.frameTemplate)
+	local self = CreateFrame(class.frameType, addonName .. class.name .. class.serial, staging, class.frameTemplate)
 	setmetatable(self, class.metatable)
 	self:ClearAllPoints()
 	self:Hide()
+	self:SetParent(nil)
 	safecall(self, "OnCreate", ...)
 	return self
 end
@@ -198,35 +201,9 @@ function addon:GetPool(name)
 	return name and pools[name]
 end
 
---[===[@debug@
--- Globals: SLASH_ADIBAGSOODEBUG1
-SLASH_ADIBAGSOODEBUG1 = "/aboo"
-function SlashCmdList.ADIBAGSOODEBUG()
-	print('Classes:')
-	for name, class in pairs(classes) do
-		print(format("- %s: type: %s, template: %s, serial: %d", name, class.frameType, tostring(class.frameTemplate), class.serial))
-	end
-	print('Pools:')
-	for name, pool in pairs(pools) do
-		local heapSize, numActives = 0, 0
-		for k in pairs(pool.actives) do
-			numActives = numActives + 1
-		end
-		for k in pairs(pool.heap) do
-			heapSize = heapSize + 1
-		end
-		print(format("- %s: heap size: %d, number of active objects: %d", name, heapSize, numActives))
-	end
-end
---@end-debug@]===]
-
--- Define a global flag to keep track of debug state
 addon.debugEnabled = false
 
--- Slash command to toggle debug
-SLASH_ADIBAGSOODEBUG1 = "/aboo"
-function SlashCmdList.ADIBAGSOODEBUG()
-	-- Toggle the debug state
+function addon.ToggleDebug()
 	if addon.debugEnabled then
 		-- Disable debugging
 		addon.debugEnabled = false

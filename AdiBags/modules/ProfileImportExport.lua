@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -17,8 +18,8 @@ local type = _G.type
 --GLOBALS>
 
 local AceGUI = LibStub("AceGUI-3.0")
-local LibSerialize = LibStub("LibSerialize-AdiBags")
-local LibDeflate = LibStub("LibDeflate-AdiBags")
+local LibSerialize = LibStub("LibSerialize")
+local LibDeflate = LibStub("LibDeflate")
 
 local FORMAT_VERSION = 1
 local DEFLATE_CONFIG = { level = 9 }

@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -15,7 +16,7 @@ local UIDropDownMenu_AddButton = _G.UIDropDownMenu_AddButton
 local wipe = _G.wipe
 --GLOBALS>
 
-local mod = addon:NewModule("SectionVisibilityDropdown", "AceEvent-3.0")
+local mod = addon:NewModule("SectionVisibilityDropdown")
 mod.uiName = L["Section visibility button"]
 mod.uiDesc = L["Add a dropdown menu to bags that allow to hide the sections."]
 
@@ -58,7 +59,7 @@ local function CollapseDropDownMenu_ToggleSection(button, key, container)
 		section:SetCollapsed(not section:IsCollapsed())
 	else
 		addon.db.char.collapsedSections[key] = not addon.db.char.collapsedSections[key]
-		mod:SendMessage("AdiBags_LayoutChanged")
+		mod:Emit("AdiBags_LayoutChanged")
 	end
 end
 

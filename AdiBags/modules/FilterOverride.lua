@@ -1,12 +1,11 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
 local _G = _G
 local ClearCursor = _G.ClearCursor
-local GetCursorInfo = _G.GetCursorInfo
 local GetItemInfo = _G.GetItemInfo
-local gsub = _G.gsub
 local pairs = _G.pairs
 local select = _G.select
 local setmetatable = _G.setmetatable
@@ -21,7 +20,7 @@ local unpack = _G.unpack
 local wipe = _G.wipe
 --GLOBALS>
 
-local mod = addon:RegisterFilter("FilterOverride", 95, "AceEvent-3.0")
+local mod = addon:RegisterFilter("FilterOverride", 95)
 mod.uiName = L["Manual filtering"]
 mod.uiDesc =
 	L["Allow you manually redefine the section in which an item should be put. Simply drag an item on the section title."]
@@ -40,16 +39,11 @@ end
 
 function mod:OnEnable()
 	self:UpdateOptions()
-	self:RegisterEvent("CURSOR_UPDATE")
-	self:CURSOR_UPDATE()
+	addon.RegisterSectionHeaderScript(self, "OnEnter", "OnEnterSectionHeader")
+	addon.RegisterSectionHeaderScript(self, "OnClick", "OnClickSectionHeader")
+	addon.RegisterSectionHeaderScript(self, "OnReceiveDrag", "OnClickSectionHeader")
 
 	addon.filterProto.OnEnable(self)
-end
-
-function mod:OnDisable()
-	addon.UnregisterAllSectionHeaderScripts(self)
-
-	addon.filterProto.OnDisable(self)
 end
 
 function mod:Filter(slotData)
@@ -65,8 +59,8 @@ function mod:AssignItems(section, category, ...)
 		local itemId = select(i, ...)
 		mod.db.profile.overrides[itemId] = key
 	end
-	self:SendMessage("AdiBags_OverrideFilter", section, category, ...)
-	self:SendMessage("AdiBags_FiltersChanged")
+	self:Emit("AdiBags_OverrideFilter", section, category, ...)
+	self:Emit("AdiBags_FiltersChanged")
 	local acr = LibStub("AceConfigRegistry-3.0", true)
 	if acr then
 		acr:NotifyChange(addonName)
@@ -84,7 +78,7 @@ function mod:ReplaceCategory(oldCategory, newCategory)
 		end
 	end
 	if changed then
-		self:SendMessage("AdiBags_FiltersChanged")
+		self:Emit("AdiBags_FiltersChanged")
 		self:UpdateOptions()
 	end
 end
@@ -96,8 +90,9 @@ end
 local categoryValues = {}
 
 local function GetItemId(str)
-	local link = str and select(2, GetItemInfo(str))
-	return link and tonumber(link:match("item:(%d+)"))
+	local id = addon.GetItemIdFromLink(str)
+	if id and id > 0 then return id end
+	return str and addon.GetItemIdFromLink(select(2, GetItemInfo(str)))
 end
 
 local AceConfigRegistry = LibStub("AceConfigRegistry-3.0")
@@ -331,10 +326,7 @@ do
 				categories[category] = categoryGroup
 				options[category] = categoryGroup
 			end
-			-- 3.3.5 problem with ruRU - Cyrillic section names. TODO FIXME
-			--local key = gsub(section, "%W", "")
-			local key = section
-			local sectionGroup = categoryGroup.args[key]
+			local sectionGroup = categoryGroup.args[section]
 			if not sectionGroup then
 				sectionGroup = tremove(sectionHeap)
 				if not sectionGroup then
@@ -344,7 +336,7 @@ do
 				sectionGroup.handler.key = override
 				sectionGroup.handler.name = section
 				sectionGroup.handler.category = category
-				categoryGroup.args[key] = sectionGroup
+				categoryGroup.args[section] = sectionGroup
 			end
 		end
 		if selectCategory or fallbackSelectCategory then
@@ -363,45 +355,15 @@ end
 -- Section header hooks
 --------------------------------------------------------------------------------
 
-local function Tooltip_Update(header)
-	if GetCursorInfo() == "item" then
-		GameTooltip:SetOwner(header, "ANCHOR_TOPLEFT", 0, 0)
-		GameTooltip:AddLine(L["Drop your item there to add it to this section."])
-		GameTooltip:Show()
-	elseif GameTooltip:GetOwner() == header then
-		GameTooltip:Hide()
+function mod:OnEnterSectionHeader(_, header, cursor)
+	if cursor == "item" then
+		header.hint = L["Drop your item there to add it to this section."]
 	end
 end
 
-function mod:OnEnterSectionHeader(_, header)
-	header.UpdateTooltip = Tooltip_Update
-	Tooltip_Update(header)
-end
-
-function mod:OnLeaveSectionHeader(_, header)
-	header.UpdateTooltip = nil
-	if GameTooltip:GetOwner() == header then
-		GameTooltip:Hide()
-	end
-end
-
-function mod:OnClickSectionHeader(_, header)
-	local contentType, itemId = GetCursorInfo()
-	if contentType ~= "item" then
-		return
-	end
+function mod:OnClickSectionHeader(_, header, button, cursor, itemId)
+	if cursor ~= "item" or not itemId then return end
 	ClearCursor()
 	mod:AssignItems(header.section.name, header.section.category, itemId)
 	mod:UpdateOptions()
-end
-
-function mod:CURSOR_UPDATE()
-	if GetCursorInfo() == "item" then
-		addon.RegisterSectionHeaderScript(self, "OnEnter", "OnEnterSectionHeader")
-		addon.RegisterSectionHeaderScript(self, "OnLeave", "OnLeaveSectionHeader")
-		addon.RegisterSectionHeaderScript(self, "OnClick", "OnClickSectionHeader")
-		addon.RegisterSectionHeaderScript(self, "OnReceiveDrag", "OnClickSectionHeader")
-	else
-		addon.UnregisterAllSectionHeaderScripts(self)
-	end
 end

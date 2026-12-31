@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -70,9 +71,9 @@ function handlerProto:Set(info, value, ...)
 	end
 	self.dbHolder:Debug("ConfigSet", path, value, ...)
 	if self.isFilter then
-		self.dbHolder:SendMessage("AdiBags_ConfigChanged", "filter")
+		self.dbHolder:Emit("AdiBags_ConfigChanged", "filter")
 	else
-		self.dbHolder:SendMessage("AdiBags_ConfigChanged", path)
+		self.dbHolder:Emit("AdiBags_ConfigChanged", path)
 	end
 end
 
@@ -85,7 +86,6 @@ local handlers = {}
 function addon:GetOptionHandler(dbHolder, isFilter)
 	if not handlers[dbHolder] then
 		handlers[dbHolder] = setmetatable({ dbHolder = dbHolder, isFilter = isFilter }, handlerMeta)
-		dbHolder.SendMessage = LibStub("AceEvent-3.0").SendMessage
 	end
 	return handlers[dbHolder]
 end
@@ -493,6 +493,12 @@ function addon:GetOptions()
 						inline = true,
 						order = 60,
 						args = {
+							hideAnchor = {
+								name = L["Hide anchoring corner"],
+								desc = L["Hide the corner marker while moving a bag."],
+								type = "toggle",
+								order = 30,
+							},
 							showAnchorHighlight = {
 								name = L["Show title bar highlight"],
 								desc = L["Show a highlight when hovering over the bag title bar"],
@@ -538,7 +544,7 @@ function addon:GetOptions()
 								set = function(info, newScale)
 									self.db.profile.scale = newScale
 									self:LayoutBags()
-									self:SendMessage("AdiBags_LayoutChanged")
+									self:Emit("AdiBags_LayoutChanged")
 								end,
 							},
 							maxHeight = {
@@ -613,7 +619,7 @@ function addon:GetOptions()
 							texture = {
 								name = L["Texture"],
 								type = "select",
-								dialogControl = "AdiBags_LSM30_Background",
+								dialogControl = "LSM30_Background",
 								values = AceGUIWidgetLSMlists.background,
 								order = 10,
 								arg = { "skin", "background" },
@@ -630,7 +636,7 @@ function addon:GetOptions()
 							border = {
 								name = L["Border"],
 								type = "select",
-								dialogControl = "AdiBags_LSM30_Border",
+								dialogControl = "LSM30_Border",
 								values = AceGUIWidgetLSMlists.border,
 								order = 30,
 								arg = { "skin", "border" },
@@ -910,8 +916,6 @@ function addon:GetOptions()
 	UpdateFilterOrder()
 	UpdateModuleOrder()
 
-	LibStub("AceEvent-3.0").RegisterMessage(addonName .. "Options", "AdiBags_FiltersChanged", UpdateFilterOrder)
-
 	return options
 end
 
@@ -940,7 +944,7 @@ function addon:InitializeOptions()
 						currentFrame = lastFrame
 					end
 					-- Open the option pane on next update, hopefully after AceConfigDialog tried to close all its windows
-					LibStub("AceTimer-3.0").ScheduleTimer(addonName, addon.OpenOptions, 0)
+					addon.settings:NextFrame("openOptions", function() addon:OpenOptions() end)
 				end,
 			},
 		},
@@ -950,13 +954,21 @@ function addon:InitializeOptions()
 	AceConfig:RegisterOptionsTable(addonName, function()
 		return self:GetOptions()
 	end)
+end
 
-	LibStub("AceConsole-3.0"):RegisterChatCommand("ab", function(cmd)
-		addon:OpenOptions(strsplit(" ", cmd or ""))
-	end, true)
-	LibStub("AceConsole-3.0"):RegisterChatCommand("adibags", function(cmd)
-		addon:OpenOptions(strsplit(" ", cmd or ""))
-	end, true)
+local function OpenOptions(cmd)
+	if cmd and cmd ~= "" then
+		addon:OpenOptions(strsplit(" ", cmd))
+	else
+		addon:OpenOptions()
+	end
+end
+
+function addon:BindOptions()
+	self.settings:Slash("ab", OpenOptions)
+	self.settings:Slash("adibags", OpenOptions)
+	self.settings:Slash("aboo", self.ToggleDebug)
+	self.settings:Listen("AdiBags_FiltersChanged", UpdateFilterOrder)
 end
 
 -- Open Options Function with ability to open certain tab. Usage: addon:OpenOptions("module name") or ("module name", "submodule name")

@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -14,7 +15,7 @@ local pairs = _G.pairs
 local wipe = _G.wipe
 --GLOBALS>
 
-local mod = addon:RegisterFilter("ExpiringItems", 99, "AceEvent-3.0", "AceTimer-3.0")
+local mod = addon:RegisterFilter("ExpiringItems", 99)
 mod.uiName = L["Expiring Items"]
 mod.uiDesc = L["Put items that have an expiration time or lifetime in a specific section."]
 
@@ -27,7 +28,7 @@ local WARNING_TIME = 1800
 
 local texts = {}
 local watched = {}
-local timer, timerInterval
+local timerInterval
 
 function mod:OnInitialize()
 	self.db = addon.db:RegisterNamespace(self.moduleName, {
@@ -110,15 +111,12 @@ end
 local Tick
 
 local function Schedule(interval)
-	if timer then
-		mod:CancelTimer(timer, true)
-	end
 	timerInterval = interval
-	timer = mod:ScheduleTimer(Tick, interval)
+	mod:Timer("countdown", interval, Tick)
 end
 
 function Tick()
-	timer, timerInterval = nil, nil
+	timerInterval = nil
 	local now = GetTime()
 	local soonest
 	for button, endTime in pairs(watched) do
@@ -144,17 +142,15 @@ function Tick()
 end
 
 function mod:OnEnable()
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
-	self:RegisterEvent("ITEM_EXPIRATION_TIME_UPDATE")
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
+	self:On("ITEM_EXPIRATION_TIME_UPDATE", "ITEM_EXPIRATION_TIME_UPDATE")
+	self:Emit("AdiBags_UpdateAllButtons")
 
 	addon.filterProto.OnEnable(self)
 end
 
 function mod:OnDisable()
-	self:CancelAllTimers()
-	self.resyncTimer = nil
-	timer, timerInterval = nil, nil
+	timerInterval = nil
 	wipe(watched)
 	for _, text in pairs(texts) do
 		text:Hide()
@@ -164,14 +160,11 @@ function mod:OnDisable()
 end
 
 function mod:ITEM_EXPIRATION_TIME_UPDATE()
-	if not self.resyncTimer then
-		self.resyncTimer = self:ScheduleTimer("Resync", 0.5)
-	end
+	self:Timer("resync", 0.5, "Resync")
 end
 
 function mod:Resync()
-	self.resyncTimer = nil
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	self:Emit("AdiBags_UpdateAllButtons")
 end
 
 function mod:UpdateButton(event, button)
@@ -192,7 +185,7 @@ function mod:UpdateButton(event, button)
 	Draw(button, remaining)
 
 	local interval = GetInterval(remaining)
-	if not timer or (timerInterval and timerInterval > interval) then
+	if not timerInterval or timerInterval > interval then
 		Schedule(interval)
 	end
 end

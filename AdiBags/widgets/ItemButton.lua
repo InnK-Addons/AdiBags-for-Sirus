@@ -1,15 +1,14 @@
 local addonName, addon = ...
+if not addon.core then return end
 
 --<GLOBALS
 local _G = _G
 local BankButtonIDToInvSlotID = _G.BankButtonIDToInvSlotID
 local BANK_CONTAINER = _G.BANK_CONTAINER
 local C_Item = _G.C_Item
-local C_Timer = _G.C_Timer
 local CreateFrame = _G.CreateFrame
 local ContainerFrame_UpdateCooldown = _G.ContainerFrame_UpdateCooldown
 local format = _G.format
-local GetContainerFreeSlots = _G.GetContainerFreeSlots
 local GetContainerItemGUID = _G.GetContainerItemGUID
 local GetContainerItemID = _G.GetContainerItemID
 local GetContainerItemInfo = _G.GetContainerItemInfo
@@ -18,9 +17,7 @@ local GetContainerItemQuestInfo = _G.GetContainerItemQuestInfo
 local GetContainerNumFreeSlots = _G.GetContainerNumFreeSlots
 local GetContainerNumSlots = _G.GetContainerNumSlots
 local GetItemExpirationTimeLeft = _G.GetItemExpirationTimeLeft
-local GetItemInfoEx = _G.GetItemInfoEx
 local GetItemInfo = _G.GetItemInfo
-local GetItemSetInfo = _G.GetItemSetInfo
 local GetItemQualityColor = _G.GetItemQualityColor
 local InboxFrame = _G.InboxFrame
 local IsInventoryItemLocked = _G.IsInventoryItemLocked
@@ -52,12 +49,11 @@ local ITEM_SIZE = addon.ITEM_SIZE
 local Masque = LibStub("Masque", true)
 
 local setBadgeData = {}
-local replacementTiers = {}
-local replacementRetryItems = {}
-local replacementAttempts = {}
+local badgeRetries = {}
+local badgeAttempts = {}
 local pendingSetItems = {}
 local setBadgeTooltip
-local replacementRetryScheduled
+local badgeRetryScheduled
 
 local bagFamilyCache = {}
 
@@ -76,42 +72,42 @@ local function GetBagFamily(bag)
 	return family
 end
 
-local function ScheduleReplacementRetry(itemID)
-	if replacementRetryItems[itemID] then
+local function RetrySetBadge(itemID)
+	if badgeRetries[itemID] then
 		return
 	end
 
-	local attempt = (replacementAttempts[itemID] or 0) + 1
-	replacementAttempts[itemID] = attempt
+	local attempt = (badgeAttempts[itemID] or 0) + 1
+	badgeAttempts[itemID] = attempt
 	if attempt >= 3 then
-		replacementTiers[itemID] = false
+		badgeAttempts[itemID] = nil
+		setBadgeData[itemID] = false
 		return
 	end
-	replacementRetryItems[itemID] = true
-	if replacementRetryScheduled then
+	badgeRetries[itemID] = true
+	if badgeRetryScheduled then
 		return
 	end
 
-	replacementRetryScheduled = true
-	C_Timer:After(attempt == 1 and 0.5 or 2, function()
-		replacementRetryScheduled = nil
+	badgeRetryScheduled = true
+	addon.core:Timer("replacement", attempt == 1 and 0.5 or 2, function()
+		badgeRetryScheduled = nil
 		local needsUpdate
-		for retryItemID in pairs(replacementRetryItems) do
-			replacementRetryItems[retryItemID] = nil
-			replacementTiers[retryItemID] = nil
+		for retryItemID in pairs(badgeRetries) do
+			badgeRetries[retryItemID] = nil
+			setBadgeData[retryItemID] = nil
 			needsUpdate = true
 		end
 		if needsUpdate then
-			addon:SendMessage("AdiBags_UpdateSetBadges")
+			addon:Emit("AdiBags_UpdateSetBadges")
 		end
 	end)
 end
 
-local function ScanReplacementTier(item, itemID)
+local function ScanSetBadge(item, itemID)
 	if not setBadgeTooltip then
 		local name = addonName .. "ItemSetBadgeTooltip"
 		setBadgeTooltip = CreateFrame("GameTooltip", name, _G.UIParent, "GameTooltipTemplate")
-		setBadgeTooltip:SetOwner(_G.UIParent, "ANCHOR_NONE")
 	end
 
 	setBadgeTooltip:SetOwner(_G.UIParent, "ANCHOR_NONE")
@@ -121,161 +117,155 @@ local function ScanReplacementTier(item, itemID)
 	if numLines == 0 then
 		setBadgeTooltip:Hide()
 		setBadgeTooltip:ClearLines()
-		ScheduleReplacementRetry(itemID)
+		RetrySetBadge(itemID)
 		return
 	end
 
 	local name = setBadgeTooltip:GetName()
-	local replacementText, tier
+	local replacementText, badge
 	for index = 1, numLines do
 		local line = _G[name .. "TextLeft" .. index]
 		local text = line and line:GetText()
-		if text and (replacementText or text:find("Замена комплектного предмета", 1, true)) then
-			replacementText = replacementText and (replacementText .. " " .. text) or text
-			tier = replacementText:match("тира%s*(%d+)%s+с%s+сетбонусами")
-			if tier then
-				break
+		if text then
+			if text:find("%(%d+/%d+%)") then
+				badge = text:match("Рейдовый комплект Тир%s*(%d+)")
+				if not badge and (text:find("гладиатора", 1, true) or text:find("Гладиатор", 1, true)
+					or text:find("Gladiator", 1, true)) then
+					badge = true
+				end
+			elseif replacementText or text:find("Замена комплектного предмета", 1, true) then
+				replacementText = replacementText and (replacementText .. " " .. text) or text
+				badge = replacementText:match("тира%s*(%d+)%s+с%s+сетбонусами")
 			end
+			if badge then break end
 		end
 	end
 	setBadgeTooltip:Hide()
 	setBadgeTooltip:ClearLines()
 
-	if tier then
-		replacementTiers[itemID] = tier
-		replacementRetryItems[itemID] = nil
-		replacementAttempts[itemID] = nil
-	elseif replacementText then
-		ScheduleReplacementRetry(itemID)
+	if not badge and replacementText then
+		RetrySetBadge(itemID)
 	else
-		replacementTiers[itemID] = false
-		replacementRetryItems[itemID] = nil
-		replacementAttempts[itemID] = nil
+		setBadgeData[itemID] = badge or false
+		badgeRetries[itemID], badgeAttempts[itemID] = nil, nil
 	end
-	return tier
+	return badge
 end
 
-local QueueReplacement = addon:CreateWorkQueue(function(itemID, item)
-	return ScanReplacementTier(item, itemID)
+local QueueSetBadge, CancelSetBadges = addon:CreateWorkQueue(function(itemID, item)
+	return ScanSetBadge(item, itemID)
 end, function()
-	addon:SendMessage("AdiBags_UpdateSetBadges")
+	addon:Emit("AdiBags_UpdateSetBadges")
 end)
 
-local function GetReplacementTier(item, itemID)
-	local tier = replacementTiers[itemID]
-	if tier ~= nil then
-		return tier or nil
+local function GetSetBadgeData(item, itemID)
+	if type(item) == "string" and item:find("keystone:", 1, true) then return end
+	local data = setBadgeData[itemID]
+	if data == true then
+		return "pvp"
+	elseif data then
+		return "tier", data
+	elseif data == false or badgeRetries[itemID] or pendingSetItems[itemID] then
+		return
 	end
-	if itemID and not replacementRetryItems[itemID] then
-		QueueReplacement(itemID, item)
+
+	local name, link = GetItemInfo(itemID)
+	if name and link then
+		QueueSetBadge(itemID, type(item) == "string" and item or link)
+	else
+		pendingSetItems[itemID] = true
+		C_Item.GetItemInfo(itemID, true)
 	end
 end
 
-local function GetSetBadgeData(item, itemID)
-	local itemName, _, _, _, _, _, _, _, _, _, _, _, _, _, _, setID = GetItemInfoEx(item)
-	if not itemName then
-		if itemID then
-			pendingSetItems[itemID] = true
-			C_Item.GetItemInfo(itemID, true)
+local visibleButtons = {}
+local PrepareButton, CancelPreparation
+local function UpdateVisible(method)
+	return function(event)
+		for button in pairs(visibleButtons) do
+			local update = button[method]
+			if update then update(button, event) end
 		end
-		return
-	elseif itemID then
-		pendingSetItems[itemID] = nil
-	end
-
-	if setID and setID ~= 0 then
-		local data = setBadgeData[setID]
-		if data == nil then
-			local name = GetItemSetInfo(setID)
-			if not name then
-				return
-			end
-
-			local tier = name:match("Рейдовый комплект Тир%s*(%d+)")
-			if tier then
-				data = tier
-			elseif name:find("гладиатора", 1, true) or name:find("Гладиатор", 1, true) then
-				data = true
-			else
-				data = false
-			end
-			setBadgeData[setID] = data
-		end
-
-		if data == true then
-			return "pvp"
-		elseif data then
-			return "tier", data
-		end
-	end
-
-	local tier = GetReplacementTier(item, itemID)
-	if tier then
-		return "tier", tier
 	end
 end
 
 local blockInboxRightClick
-local itemInfoFrame = CreateFrame("Frame")
 
 local function UpdateInboxClickState()
 	local block = not not (InboxFrame and InboxFrame:IsVisible()
 		and (not OpenMailFrame or not OpenMailFrame:IsVisible()))
 	if blockInboxRightClick ~= block then
 		blockInboxRightClick = block
-		addon:SendMessage("AdiBags_UpdateClickRegistration")
+		addon:Emit("AdiBags_UpdateClickRegistration")
 	end
 end
 
-local inboxCheckElapsed = 0
-local function InboxClickStateOnUpdate(_, elapsed)
-	inboxCheckElapsed = inboxCheckElapsed + elapsed
-	if inboxCheckElapsed < 0.1 then
-		return
-	end
-	inboxCheckElapsed = 0
-	UpdateInboxClickState()
-end
-
-itemInfoFrame:RegisterCustomEvent("GET_ITEM_INFO_RECEIVED")
-itemInfoFrame:RegisterEvent("MAIL_SHOW")
-itemInfoFrame:RegisterEvent("MAIL_CLOSED")
-itemInfoFrame:RegisterEvent("BAG_UPDATE")
-itemInfoFrame:RegisterEvent("PLAYERBANKBAGSLOTS_CHANGED")
-itemInfoFrame:SetScript("OnEvent", function(self, event, itemID, success)
-	if event == "MAIL_SHOW" then
-		inboxCheckElapsed = 0
-		self:SetScript("OnUpdate", InboxClickStateOnUpdate)
-		UpdateInboxClickState()
-	elseif event == "MAIL_CLOSED" then
-		self:SetScript("OnUpdate", nil)
-		blockInboxRightClick = false
-		addon:SendMessage("AdiBags_UpdateClickRegistration")
-	elseif event == "BAG_UPDATE" or event == "PLAYERBANKBAGSLOTS_CHANGED" then
-		wipe(bagFamilyCache)
-	elseif pendingSetItems[itemID] then
+local function ItemInfoReady(_, _, itemID, success)
+	if pendingSetItems[itemID] then
 		pendingSetItems[itemID] = nil
-		replacementTiers[itemID] = nil
-		replacementAttempts[itemID] = nil
+		setBadgeData[itemID] = nil
+		badgeAttempts[itemID] = nil
 		if success then
-			addon:SendMessage("AdiBags_UpdateSetBadges")
+			addon:Emit("AdiBags_UpdateSetBadges")
 		end
 	end
-end)
+end
+
+local function ResetBagFamilies()
+	wipe(bagFamilyCache)
+end
+
+function addon:BindItemButtons()
+	local core = self.core
+	ResetBagFamilies()
+	if self.BindMasque then self:BindMasque() end
+	core:OnFor(pendingSetItems, "GET_ITEM_INFO_RECEIVED", ItemInfoReady)
+	core:On("BAG_UPDATE", ResetBagFamilies)
+	core:On("PLAYERBANKBAGSLOTS_CHANGED", ResetBagFamilies)
+	local updateBorder = UpdateVisible("UpdateBorder")
+	core:On("QUEST_ACCEPTED", updateBorder)
+	core:On("UNIT_QUEST_LOG_CHANGED", function(event, unit)
+		if unit == "player" then updateBorder(event) end
+	end)
+	core:On("BAG_UPDATE_COOLDOWN", UpdateVisible("UpdateCooldown"))
+	core:On("INVENTORY_SEARCH_UPDATE", UpdateVisible("UpdateSearch"))
+	core:Listen("AdiBags_UpdateAllButtons", UpdateVisible("Update"))
+	core:Listen("AdiBags_UpdateSetBadges", UpdateVisible("UpdateSetBadge"))
+	core:Listen("AdiBags_GlobalLockChanged", UpdateVisible("UpdateLock"))
+	core:Listen("AdiBags_UpdateClickRegistration", UpdateVisible("UpdateClickRegistration"))
+	if InboxFrame then
+		core:HookScript(InboxFrame, "OnShow", UpdateInboxClickState)
+		core:HookScript(InboxFrame, "OnHide", UpdateInboxClickState)
+	end
+	if OpenMailFrame then
+		core:HookScript(OpenMailFrame, "OnShow", UpdateInboxClickState)
+		core:HookScript(OpenMailFrame, "OnHide", UpdateInboxClickState)
+	end
+	UpdateInboxClickState()
+	core:OnRelease(function()
+		blockInboxRightClick, badgeRetryScheduled = nil, nil
+		wipe(visibleButtons)
+		CancelSetBadges()
+		CancelPreparation()
+		wipe(badgeRetries)
+		wipe(badgeAttempts)
+		wipe(pendingSetItems)
+	end)
+	local slots = 0
+	for bag in pairs(self.BAG_IDS.BAGS) do
+		slots = slots + (GetContainerNumSlots(bag) or 0)
+	end
+	self:PrepareItemButtons(slots, 0)
+end
 
 --------------------------------------------------------------------------------
 -- Button initialization
 --------------------------------------------------------------------------------
 
 local buttonClass, buttonProto = addon:NewClass("ItemButton", "Button", "ContainerFrameItemButtonTemplate")
-local AceEvent = LibStub("AceEvent-3.0")
-buttonProto.RegisterMessage = AceEvent.RegisterMessage
-buttonProto.UnregisterMessage = AceEvent.UnregisterMessage
-buttonProto.UnregisterAllMessages = AceEvent.UnregisterAllMessages
 
 local childrenNames = { "Cooldown", "IconTexture", "IconQuestTexture", "Count", "Stock", "NormalTexture" }
 
-local reagentFreeSlots = {}
 local function CanStoreInReagentBank(bag, slot)
 	if not REAGENTBANK_BAG_IDS or REAGENTBANK_BAG_IDS[bag] or BANK_BAG_IDS[bag] then
 		return false
@@ -299,9 +289,7 @@ local function CanStoreInReagentBank(bag, slot)
 	if locked or _G.IsItemLockedByGUID(guid) then
 		return false, true
 	end
-	wipe(reagentFreeSlots)
-	GetContainerFreeSlots(REAGENTBANK_CONTAINER, reagentFreeSlots)
-	if reagentFreeSlots[1] then
+	if (GetContainerNumFreeSlots(REAGENTBANK_CONTAINER) or 0) > 0 then
 		return true
 	end
 	local maxStack = select(8, GetItemInfo(itemId))
@@ -348,7 +336,7 @@ local function ItemButton_OnMouseUp(self, button)
 	if button ~= "RightButton" or self.depositGUID == nil then return end
 	local guid = self.depositGUID
 	self.depositGUID = nil
-	C_Timer:After(0, function() self:UpdateClickRegistration() end)
+	addon.core:NextFrame(self, function() self:UpdateClickRegistration() end)
 	if guid and self:IsMouseOver() and CanDepositOnClick(self)
 		and GetContainerItemGUID(self.bag, self.slot) == guid
 		and CanStoreInReagentBank(self.bag, self.slot)
@@ -360,18 +348,17 @@ end
 function buttonProto:OnCreate()
 	local name = self:GetName()
 	for i, childName in pairs(childrenNames) do
-		self[childName] = _G[name .. childName]
+		self[childName] = _G[name .. childName] or self[childName]
 	end
+	self.GetItemLink = buttonProto.GetItemLink
+	if self.BattlepayItemTexture then self.BattlepayItemTexture:Hide() end
 	self:RegisterForDrag("LeftButton")
 	self:UpdateClickRegistration()
 	self:SetScript("OnShow", self.OnShow)
 	self:SetScript("OnHide", self.OnHide)
-	if not self.eventsHooked then
-		self:HookScript("OnEvent", self.OnEvent)
-		if self.class == buttonClass then
-			self:HookScript("OnMouseDown", ItemButton_OnMouseDown)
-			self:HookScript("OnMouseUp", ItemButton_OnMouseUp)
-		end
+	if self.class == buttonClass and not self.eventsHooked then
+		self:HookScript("OnMouseDown", ItemButton_OnMouseDown)
+		self:HookScript("OnMouseUp", ItemButton_OnMouseUp)
 		self.eventsHooked = true
 	end
 	self:SetWidth(ITEM_SIZE)
@@ -411,7 +398,7 @@ function buttonProto:OnAcquire(container, bag, slot)
 		self.UpdateTooltip = ReagentBankButton_OnEnter
 	elseif self:GetScript("OnEnter") == ReagentBankButton_OnEnter then
 		self:SetScript("OnEnter", _G.ContainerFrameItemButton_OnEnter)
-		self.UpdateTooltip = nil
+		self.UpdateTooltip = _G.ContainerFrameItemButton_OnEnter
 	end
 	self:SetParent(addon.itemParentFrames[bag])
 	if self.SetBagID then
@@ -520,19 +507,13 @@ function addon:UpdateCountAppearance()
 	for button in bankButtonPool:IterateActiveObjects() do
 		button:UpdateCountAppearance()
 	end
+	if addon.UpdateReagentCountAppearance then addon:UpdateReagentCountAppearance() end
 	if addon.UpdatePreviewCountAppearance then
 		addon:UpdatePreviewCountAppearance()
 	end
 end
 
--- Pre-spawn a bunch of buttons, when we are out of combat
--- because buttons created in combat do not work well
-hooksecurefunc(addon, "OnInitialize", function()
-	addon:Debug("Prespawning buttons")
-	containerButtonPool:PreSpawn(100)
-end)
-
-local PrepareButton = addon:CreateWorkQueue(function(index, limit)
+PrepareButton, CancelPreparation = addon:CreateWorkQueue(function(index, limit)
 	if InCombatLockdown() or not addon:IsEnabled() then
 		return
 	end
@@ -669,58 +650,16 @@ function buttonProto:UpdateClickRegistration()
 end
 
 function buttonProto:OnShow()
-	self:RegisterEvent("BAG_UPDATE_COOLDOWN")
-	self:RegisterEvent("ITEM_LOCK_CHANGED")
-	self:RegisterEvent("QUEST_ACCEPTED")
-	if self.UpdateSearch then
-		self:RegisterEvent("INVENTORY_SEARCH_UPDATE")
-	end
-	self:RegisterEvent("UNIT_QUEST_LOG_CHANGED")
-	self:RegisterMessage("AdiBags_UpdateAllButtons", "Update")
-	self:RegisterMessage("AdiBags_UpdateSetBadges", "UpdateSetBadge")
-	self:RegisterMessage("AdiBags_GlobalLockChanged", "UpdateLock")
-	self:RegisterMessage("AdiBags_UpdateClickRegistration", "UpdateClickRegistration")
+	visibleButtons[self] = true
 	self:UpdateClickRegistration()
 	self:FullUpdate()
 end
 
 function buttonProto:OnHide()
+	visibleButtons[self] = nil
 	self.depositGUID = nil
-	self:UnregisterEvent("BAG_UPDATE_COOLDOWN")
-	self:UnregisterEvent("ITEM_LOCK_CHANGED")
-	self:UnregisterEvent("QUEST_ACCEPTED")
-	if self.UpdateSearch then
-		self:UnregisterEvent("INVENTORY_SEARCH_UPDATE")
-	end
-	self:UnregisterEvent("UNIT_QUEST_LOG_CHANGED")
-	self:UnregisterAllMessages()
-	if self.hasStackSplit and self.hasStackSplit == 1 then
+	if self.hasStackSplit == 1 then
 		StackSplitFrame:Hide()
-	end
-end
-
-function buttonProto:OnEvent(event, ...)
-	if event == "BAG_UPDATE_COOLDOWN" then
-		self:UpdateCooldown()
-	elseif event == "ITEM_LOCK_CHANGED" then
-		local bag, slot = ...
-		if bag == self.bag and slot == self.slot then
-			self:UpdateLock(true)
-		end
-	elseif event == "QUEST_ACCEPTED" then
-		self:UpdateBorder(true)
-	elseif event == "INVENTORY_SEARCH_UPDATE" then
-		if self.UpdateSearch then
-			self:UpdateSearch()
-		end
-	elseif event == "UNIT_QUEST_LOG_CHANGED" then
-		self:UNIT_QUEST_LOG_CHANGED(event, ...)
-	end
-end
-
-function buttonProto:UNIT_QUEST_LOG_CHANGED(event, unit)
-	if unit == "player" then
-		self:UpdateBorder(event)
 	end
 end
 
@@ -793,7 +732,7 @@ function buttonProto:Update()
 		self:UpdateSearch()
 	end
 
-	addon:SendMessage("AdiBags_UpdateButton", self)
+	addon:Emit("AdiBags_UpdateButton", self)
 end
 
 function buttonProto:UpdateSetBadge()
@@ -856,7 +795,7 @@ function buttonProto:UpdateLock(isolatedEvent)
 		SetItemButtonDesaturated(self, self:IsLocked())
 	end
 	if isolatedEvent then
-		addon:SendMessage("AdiBags_UpdateLock", self)
+		addon:Emit("AdiBags_UpdateLock", self)
 	end
 end
 
@@ -906,7 +845,7 @@ function buttonProto:UpdateBorder(isolatedEvent)
 			border:SetBlendMode(blendMode)
 			border:Show()
 			if isolatedEvent then
-				addon:SendMessage("AdiBags_UpdateBorder", self)
+				addon:Emit("AdiBags_UpdateBorder", self)
 			end
 			return
 		end
@@ -914,7 +853,7 @@ function buttonProto:UpdateBorder(isolatedEvent)
 
 	self.IconQuestTexture:Hide()
 	if isolatedEvent then
-		addon:SendMessage("AdiBags_UpdateBorder", self)
+		addon:Emit("AdiBags_UpdateBorder", self)
 	end
 end
 
@@ -923,7 +862,7 @@ end
 --------------------------------------------------------------------------------
 
 if Masque then
-	hooksecurefunc(buttonProto, "OnCreate", function(self)
+	local function CreateMasqueData(self)
 		self.masqueData = {
 			FloatingBG = false,
 			Icon = self.IconTexture,
@@ -944,9 +883,9 @@ if Masque then
 		}
 		-- Optimization flags
 		self.masqueInitialized = false
-	end)
+	end
 
-	hooksecurefunc(buttonProto, "UpdateBorder", function(self)
+	local function UpdateMasque(self)
 		if not (self.masqueGroup and self.masqueGroup.AddButton) then
 			return
 		end
@@ -965,23 +904,9 @@ if Masque then
 			self.masqueInitialized = true
 		end
 
-		-- Hide the default AdiBags border when Masque is active
-		local iqTex = self.IconQuestTexture
-		local iqTexPath = iqTex:GetTexture()
-		local isAdiBagsQuestBang = (iqTexPath == TEXTURE_ITEM_QUEST_BANG)
-		local isAdiBagsDefaultBorder = (
-			iqTexPath == [[Interface\ContainerFrame\UI-Icon-QuestBorder]]
-			or iqTexPath == [[Interface\Buttons\UI-ActionButton-Border]]
-		)
-
-		if iqTex:IsShown() and isAdiBagsDefaultBorder and not isAdiBagsQuestBang then
-			iqTex:Hide()
-		elseif iqTex:IsShown() and isAdiBagsQuestBang then
-			-- Quest Bang remains visible
-		else
-			if iqTex then
-				iqTex:Hide()
-			end
+		local border = self.IconQuestTexture
+		if border:IsShown() and border:GetTexture() ~= TEXTURE_ITEM_QUEST_BANG then
+			border:Hide()
 		end
 
 		-- Recolor the Masque Normal-region via the public API Core.SetNormalColor
@@ -1019,90 +944,36 @@ if Masque then
 			end
 		end
 
-		-- Dim the icon for junk items (as in the original AdiBags)
-		if self.hasItem then
-			local itemQuality = self:GetItemQuality()
-			if itemQuality == ITEM_QUALITY_POOR and addon.db.profile.dimJunk then
-				-- Dim the junk item icon
-				local v = 1 - 0.5 * (addon.db.profile.qualityOpacity or 1)
-				self.IconTexture:SetVertexColor(v, v, v, 1)
-				self.IconTexture:SetBlendMode("BLEND")
-			else
-				-- Reset the icon to its normal state
-				self.IconTexture:SetVertexColor(1, 1, 1, 1)
-				self.IconTexture:SetBlendMode("DISABLE")
+		local dim = self.hasItem and addon.db.profile.dimJunk and self:GetItemQuality() == ITEM_QUALITY_POOR
+		local value = dim and 1 - 0.5 * (addon.db.profile.qualityOpacity or 1) or 1
+		self.IconTexture:SetVertexColor(value, value, value, 1)
+		self.IconTexture:SetBlendMode(dim and "BLEND" or "DISABLE")
+		self:SetAlpha(dim and 0.5 or 1)
+	end
+
+	local function RefreshMasque(group)
+		if not group.Buttons then return end
+		for button in pairs(group.Buttons) do
+			if button.UpdateBorder then
+				button.masqueInitialized = false
+				if button:IsVisible() then button:UpdateBorder() end
 			end
-		end
-	end)
-
-	-- Separate hook for updating icons (junk dimming)
-	hooksecurefunc(buttonProto, "Update", function(self)
-		if not (self.masqueGroup and self.masqueGroup.AddButton) then
-			return
-		end
-
-		-- If the AdiBags group is disabled in Masque, don't run the hook
-		if self.masqueGroup.db and self.masqueGroup.db.Disabled then
-			return
-		end
-
-		-- Dim the button for junk items via SetAlpha (more reliable than VertexColor)
-		if self.hasItem then
-			local itemQuality = self:GetItemQuality()
-			if itemQuality == ITEM_QUALITY_POOR and addon.db.profile.dimJunk then
-				-- Dim the whole button
-				self:SetAlpha(0.5)
-			else
-				-- Reset transparency
-				self:SetAlpha(1)
-			end
-		else
-			-- Reset transparency for empty slots
-			self:SetAlpha(1)
-		end
-	end)
-
-	buttonProto.masqueGroup = Masque:Group(addonName, addon.L["Backpack button"])
-	bankButtonProto.masqueGroup = Masque:Group(addonName, addon.L["Bank button"])
-
-	-- Hook for ReSkin
-	local function HookMasqueReSkin(masqueGroup)
-		if masqueGroup and masqueGroup.ReSkin and not masqueGroup._AdiBagsReSkinHooked then
-			hooksecurefunc(masqueGroup, "ReSkin", function(self_group)
-				if self_group.Buttons then
-					for buttonInstance, _ in pairs(self_group.Buttons) do
-						if buttonInstance and buttonInstance.UpdateBorder then
-							buttonInstance.masqueInitialized = false
-							buttonInstance:UpdateBorder()
-						end
-					end
-				end
-			end)
-			masqueGroup._AdiBagsReSkinHooked = true
 		end
 	end
 
-	-- Hook for Disable
-	local function HookMasqueDisable(masqueGroup)
-		if masqueGroup and masqueGroup.__Disable and not masqueGroup._AdiBagsDisableHooked then
-			hooksecurefunc(masqueGroup, "__Disable", function(self_group)
-				if self_group.Buttons then
-					for buttonInstance, _ in pairs(self_group.Buttons) do
-						if buttonInstance and buttonInstance.UpdateBorder then
-							buttonInstance.masqueInitialized = false
-							buttonInstance:UpdateBorder()
-						end
-					end
-				end
-			end)
-			masqueGroup._AdiBagsDisableHooked = true
-		end
+	local function BindGroup(proto, label)
+		local group = Masque:Group(addonName, label)
+		proto.masqueGroup = group
+		if group and group.ReSkin then addon.core:Hook(group, "ReSkin", RefreshMasque) end
+		if group and group.__Disable then addon.core:Hook(group, "__Disable", RefreshMasque) end
 	end
 
-	HookMasqueReSkin(buttonProto.masqueGroup)
-	HookMasqueReSkin(bankButtonProto.masqueGroup)
-	HookMasqueDisable(buttonProto.masqueGroup)
-	HookMasqueDisable(bankButtonProto.masqueGroup)
+	function addon:BindMasque()
+		self.core:Hook(buttonProto, "OnCreate", CreateMasqueData)
+		self.core:Hook(buttonProto, "UpdateBorder", UpdateMasque)
+		BindGroup(buttonProto, self.L["Backpack button"])
+		BindGroup(bankButtonProto, self.L["Bank button"])
+	end
 end
 
 --------------------------------------------------------------------------------
@@ -1118,7 +989,6 @@ function stackProto:OnCreate()
 	self.slots = {}
 	self:SetScript("OnShow", self.OnShow)
 	self:SetScript("OnHide", self.OnHide)
-	self:SetScript("OnEvent", self.OnEvent)
 	self.GetCountHook = function()
 		return self.count
 	end
@@ -1213,13 +1083,6 @@ function stackProto:UpdateVisibleSlot()
 	return self:SetVisibleSlot(bestUnlockedId or bestLockedId)
 end
 
-function stackProto:ITEM_LOCK_CHANGED(_, bag, slot)
-	local id = GetSlotId(bag, slot)
-	if not id or self.slots[id] then
-		self:Update()
-	end
-end
-
 function stackProto:AddSlot(slotId)
 	local slots = self.slots
 	if not slots[slotId] then
@@ -1241,7 +1104,6 @@ function stackProto:IsEmpty()
 end
 
 function stackProto:OnShow()
-	self:RegisterEvent("ITEM_LOCK_CHANGED")
 	if self.button then
 		self.button:Show()
 	end
@@ -1251,13 +1113,6 @@ end
 function stackProto:OnHide()
 	if self.button then
 		self.button:Hide()
-	end
-	self:UnregisterEvent("ITEM_LOCK_CHANGED")
-end
-
-function stackProto:OnEvent(event, ...)
-	if event == "ITEM_LOCK_CHANGED" then
-		self:ITEM_LOCK_CHANGED(event, ...)
 	end
 end
 

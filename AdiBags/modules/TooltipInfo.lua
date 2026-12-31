@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -19,15 +20,25 @@ local tsort = _G.table.sort
 local wipe = _G.wipe
 --GLOBALS>
 
-local mod = addon:NewModule("TooltipInfo", "AceEvent-3.0", "AceHook-3.0")
+local mod = addon:NewModule("TooltipInfo")
 mod.uiName = L["Tooltip information"]
 mod.uiDesc = L["Show item sources in tooltips and additional details in bags."]
 
 function mod:OnInitialize()
 	local legacy = addonName .. "_" .. self.moduleName
-	if addon.db.sv.namespaces and addon.db.sv.namespaces[legacy] ~= nil then
-		addon.db.sv.namespaces[self.moduleName] = addon.db.sv.namespaces[legacy]
-		addon.db.sv.namespaces[legacy] = nil
+	local namespaces = addon.db.sv.namespaces
+	local old = namespaces and namespaces[legacy]
+	if old then
+		local current = namespaces[self.moduleName]
+		if current then
+			current.profiles = current.profiles or {}
+			for name, profile in pairs(old.profiles or {}) do
+				if current.profiles[name] == nil then current.profiles[name] = profile end
+			end
+		else
+			namespaces[self.moduleName] = old
+		end
+		namespaces[legacy] = nil
 	end
 
 	self.db = addon.db:RegisterNamespace(
@@ -121,7 +132,7 @@ local DIFFICULTY_SHORT = {
 local difficultyParts = {}
 
 local function AddSource(tt, link)
-	local itemId = link and tonumber(link:match("item:(%d+)"))
+	local itemId = addon.GetItemIdFromLink(link)
 	if GetItemSourceDrops and itemId and TestModifier("source") then
 		local instance, encounter, difficulties = GetItemSourceDrops(itemId)
 		if instance and encounter then
@@ -210,11 +221,7 @@ local function OnItem(tt, link)
 end
 
 function mod:OnEnable()
-	if self.hooked then
-		return
-	end
-	self.hooked = true
-	addon:RegisterItemTooltipHandler(OnItem)
+	self:Listen("AdiBags_TooltipItem", function(_, tt, link) OnItem(tt, link) end)
 	local shown = {}
 	local function Clear(tt)
 		shown[tt] = nil
@@ -232,8 +239,8 @@ function mod:OnEnable()
 	}) do
 		local tt = _G[name]
 		if tt then
-			tt:HookScript("OnTooltipCleared", Clear)
-			tt:HookScript("OnTooltipSetItem", OnSetItem)
+			self:HookScript(tt, "OnTooltipCleared", Clear)
+			self:HookScript(tt, "OnTooltipSetItem", OnSetItem)
 		end
 	end
 end

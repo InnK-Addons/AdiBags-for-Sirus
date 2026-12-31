@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -15,7 +16,7 @@ local select = _G.select
 local unpack = _G.unpack
 --GLOBALS>
 
-local mod = addon:NewModule("ItemLevel", "AceEvent-3.0")
+local mod = addon:NewModule("ItemLevel")
 mod.uiName = L["Item level"]
 mod.uiDesc = L["Display the level of equippable item in the top left corner of the button."]
 
@@ -69,20 +70,13 @@ function mod:OnInitialize()
 		return self.db.profile.text
 	end)
 	self.font.SettingHook = UpdateFont
-	if self.db.profile.colored == true then
-		self.db.profile.colorScheme = "original"
-		self.db.profile.colored = nil
-	elseif self.db.profile.colored == false then
-		self.db.profile.colorScheme = "none"
-		self.db.profile.colored = nil
-	end
 	if SyLevel then
 		SyLevel:RegisterPipe("Adibags", function()
 			self.db.profile.useSyLevel = true
 		end, function()
 			self.db.profile.useSyLevel = false
 		end, function()
-			self:SendMessage("AdiBags_UpdateAllButtons")
+			self:Emit("AdiBags_UpdateAllButtons")
 		end, "AdiBags")
 		SyLevel:RegisterFilterOnPipe("Adibags", "Item level text")
 		local syDB = _G.SyLevelDB
@@ -94,21 +88,32 @@ function mod:OnInitialize()
 	end
 end
 
+function mod:UpgradeProfile()
+	local profile = self.db.profile
+	if type(profile.colored) == "boolean" then
+		if profile.colorScheme == "level" then
+			profile.colorScheme = profile.colored and "original" or "none"
+		end
+		profile.colored = nil
+	end
+end
+
 local function UpdateTextLocation()
 	local anchor = mod.db.profile.anchor or mod.db.defaults.profile.anchor
 	local offsetX = mod.db.profile.offsetX or mod.db.defaults.profile.offsetX
 	local offsetY = mod.db.profile.offsetY or mod.db.defaults.profile.offsetY
 	for button, text in pairs(texts) do
-		text:ClearAndSetPoint(anchor, button, offsetX, offsetY)
+		text:ClearAllPoints()
+		text:SetPoint(anchor, button, offsetX, offsetY)
 	end
 end
 
 function mod:OnEnable()
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
 	if SyLevel and self.db.profile.useSyLevel and not SyLevel:IsPipeEnabled("Adibags") then
 		SyLevel:EnablePipe("Adibags")
 	end
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	self:Emit("AdiBags_UpdateAllButtons")
 	self.font:ApplySettings()
 	UpdateFont()
 	UpdateTextLocation()

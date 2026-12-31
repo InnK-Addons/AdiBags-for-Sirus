@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 local safecall = addon.safecall
 
@@ -182,7 +183,8 @@ function simpleLayeredRegionProto:OnLayout()
 				x = x + dx * spacing
 				y = y + dy * spacing
 			end
-			widget:ClearAndSetPoint(anchorPoint, self, x + data.xOffset, y + data.yOffset)
+			widget:ClearAllPoints()
+			widget:SetPoint(anchorPoint, self, x + data.xOffset, y + data.yOffset)
 			local w, h = widget:GetWidth(), widget:GetHeight()
 			x = x + dx * (data.size or w)
 			y = y + dy * (data.size or h)

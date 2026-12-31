@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -9,6 +10,7 @@ local GameTooltip = _G.GameTooltip
 local GetCoinTextureString = _G.GetCoinTextureString
 local GetContainerFreeSlots = _G.GetContainerFreeSlots
 local GetContainerNumSlots = _G.GetContainerNumSlots
+local GetContainerNumFreeSlots = _G.GetContainerNumFreeSlots
 local GetScreenWidth = _G.GetScreenWidth
 local pairs = _G.pairs
 local PickupContainerItem = _G.PickupContainerItem
@@ -35,18 +37,14 @@ local function IsUnlocked()
 end
 
 local freeSlots = {}
-local function GetFreeSlots()
+local function GetFirstFreeSlot()
 	wipe(freeSlots)
 	GetContainerFreeSlots(REAGENTBANK_CONTAINER, freeSlots)
-	return freeSlots
-end
-
-local function GetFirstFreeSlot()
-	return GetFreeSlots()[1]
+	return freeSlots[1]
 end
 
 local function GetSpace()
-	return #GetFreeSlots(), GetContainerNumSlots(REAGENTBANK_CONTAINER) or 0
+	return GetContainerNumFreeSlots(REAGENTBANK_CONTAINER) or 0, GetContainerNumSlots(REAGENTBANK_CONTAINER) or 0
 end
 
 local function Slot_OnClick(self, button)
@@ -197,8 +195,8 @@ function addon:CreateReagentBankSlot(container)
 	return button
 end
 
-_G.hooksecurefunc(addon, "UpdateCountAppearance", function()
+function addon:UpdateReagentCountAppearance()
 	for button in pairs(instances) do
 		button:UpdateCountAppearance()
 	end
-end)
+end

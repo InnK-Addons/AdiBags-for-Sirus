@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 
 --<GLOBALS
 local _G = _G
@@ -16,10 +17,6 @@ local setmetatable = _G.setmetatable
 local ITEM_SIZE = addon.ITEM_SIZE
 
 local buttonClass, buttonProto = addon:NewClass("PreviewItemButton", "Button")
-local AceEvent = LibStub("AceEvent-3.0")
-buttonProto.RegisterMessage = AceEvent.RegisterMessage
-buttonProto.UnregisterMessage = AceEvent.UnregisterMessage
-buttonProto.UnregisterAllMessages = AceEvent.UnregisterAllMessages
 
 function buttonClass:Create()
 	self.serial = self.serial + 1
@@ -40,6 +37,7 @@ local function Button_OnEnter(self)
 		return
 	end
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	if link:find("keystone:", 1, true) then GameTooltip.keystoneLink = nil end
 	GameTooltip:SetHyperlink(link)
 	GameTooltip:Show()
 end
@@ -132,12 +130,12 @@ function buttonProto:OnRelease()
 end
 
 function buttonProto:OnShow()
-	self:RegisterMessage("AdiBags_UpdateAllButtons", "Update")
+	addon.core:ListenFor(self, "AdiBags_UpdateAllButtons", "Update")
 	self:FullUpdate()
 end
 
 function buttonProto:OnHide()
-	self:UnregisterAllMessages()
+	addon.core:UnlistenFor(self)
 end
 
 --------------------------------------------------------------------------------
@@ -257,7 +255,7 @@ function buttonProto:Update()
 	self:UpdateCount()
 	self:UpdateBorder()
 
-	addon:SendMessage("AdiBags_UpdateButton", self)
+	addon:Emit("AdiBags_UpdateButton", self)
 end
 
 function buttonProto:UpdateCount()

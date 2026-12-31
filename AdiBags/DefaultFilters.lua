@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 
 function addon:SetupDefaultFilters()
 	--<GLOBALS
@@ -20,12 +21,9 @@ function addon:SetupDefaultFilters()
 
 	-- Make some strings local to speed things
 	local CONSUMMABLE = BI["Consumable"]
-	local GEM = BI["Gem"]
-	local GLYPH = BI["Glyph"]
 	local JUNK = BI["Junk"]
 	local MISCELLANEOUS = BI["Miscellaneous"]
 	local QUEST = BI["Quest"]
-	local RECIPE = BI["Recipe"]
 	local TRADE_GOODS = BI["Trade Goods"]
 	local WEAPON = BI["Weapon"]
 	local ARMOR = BI["Armor"]
@@ -70,7 +68,7 @@ function addon:SetupDefaultFilters()
 
 	-- [90] Parts of an equipment set
 	do
-		local setFilter = addon:RegisterFilter("ItemSets", 90, "AceEvent-3.0", "AceBucket-3.0")
+		local setFilter = addon:RegisterFilter("ItemSets", 90)
 		setFilter.uiName = L["Gear manager item sets"]
 		setFilter.uiDesc =
 			L["Put items belonging to one or more sets of the built-in gear manager in specific sections."]
@@ -85,9 +83,9 @@ function addon:SetupDefaultFilters()
 		end
 
 		function setFilter:OnEnable()
-			self:RegisterEvent("EQUIPMENT_SETS_CHANGED")
-			self:RegisterMessage("AdiBags_PreFilter")
-			self:RegisterMessage("AdiBags_PreContentUpdate")
+			self:On("EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SETS_CHANGED")
+			self:Listen("AdiBags_PreFilter", "AdiBags_PreFilter")
+			self:Listen("AdiBags_PreContentUpdate", "AdiBags_PreContentUpdate")
 			self:UpdateNames()
 
 			addon.filterProto.OnEnable(self)
@@ -116,13 +114,13 @@ function addon:SetupDefaultFilters()
 				if ids and locations then
 					for invId, location in pairs(locations) do
 						if location ~= 0 and location ~= 1 and ids[invId] ~= 0 then
-							local player, bank, bags, slot, container = EquipmentManager_UnpackLocation(location)
+							local player, bank, bags, voidStorage, slot, container = EquipmentManager_UnpackLocation(location)
 							local slotId
 							if bags and slot and container then
 								slotId = GetSlotId(container, slot)
 							elseif bank and slot then
 								slotId = GetSlotId(BANK_CONTAINER, slot - BANK_CONTAINER_INVENTORY_OFFSET)
-							elseif not player or not slot then
+							elseif not voidStorage and (not player or not slot) then
 								missing = true
 							end
 							if slotId and not self.slots[slotId] then
@@ -139,7 +137,7 @@ function addon:SetupDefaultFilters()
 
 		function setFilter:EQUIPMENT_SETS_CHANGED(event)
 			self:UpdateNames()
-			self:SendMessage("AdiBags_FiltersChanged", true)
+			self:Emit("AdiBags_FiltersChanged", true)
 		end
 
 		function setFilter:AdiBags_PreContentUpdate(event)
@@ -186,7 +184,7 @@ function addon:SetupDefaultFilters()
 					end,
 					set = function(info, name, value)
 						self.db.char.mergedSets[name] = value
-						self:SendMessage("AdiBags_FiltersChanged")
+						self:Emit("AdiBags_FiltersChanged")
 					end,
 					disabled = function()
 						return not self.db.profile.oneSectionPerSet
@@ -382,14 +380,16 @@ function addon:SetupDefaultFilters()
 			.. L["Please note this filter matchs every item. Any filter with lower priority than this one will have no effect."]
 			.. "|r"
 
-		local legacySplitKeys = {
-			[TRADE_GOODS] = CLASS_TRADE_GOODS,
-			[CONSUMMABLE] = CLASS_CONSUMABLE,
-			[MISCELLANEOUS] = CLASS_MISCELLANEOUS,
-			[GEM] = CLASS_GEM,
-			[GLYPH] = CLASS_GLYPH,
-			[RECIPE] = CLASS_RECIPE,
+		local splitNames = {
+			[CLASS_TRADE_GOODS] = "Trade Goods",
+			[CLASS_CONSUMABLE] = "Consumable",
+			[CLASS_MISCELLANEOUS] = "Miscellaneous",
+			[CLASS_GEM] = "Gem",
+			[CLASS_GLYPH] = "Glyph",
+			[CLASS_RECIPE] = "Recipe",
 		}
+		local splitLabels = {}
+		for id, name in pairs(splitNames) do splitLabels[id] = BI[name] end
 
 		function itemCat:OnInitialize(slotData)
 			self.db = addon.db:RegisterNamespace(self.moduleName, {
@@ -399,20 +399,17 @@ function addon:SetupDefaultFilters()
 					mergeGlyphs = false,
 				},
 			})
-			self:MigrateSplitKeys()
-			self.db.RegisterCallback(self, "OnProfileChanged", "MigrateSplitKeys")
-			self.db.RegisterCallback(self, "OnProfileCopied", "MigrateSplitKeys")
 		end
 
-		function itemCat:MigrateSplitKeys()
+		function itemCat:UpgradeProfile()
 			local split = self.db.profile.splitBySubclass
-			for name, classID in pairs(legacySplitKeys) do
-				if split[name] ~= nil then
-					if split[classID] == nil then
-						split[classID] = split[name]
-					end
-					split[name] = nil
+			for id, name in pairs(splitNames) do
+				local label = splitLabels[id]
+				if split[id] == nil then
+					split[id] = split[label]
+					if split[id] == nil then split[id] = split[name] end
 				end
+				split[label], split[name] = nil, nil
 			end
 		end
 
@@ -423,14 +420,7 @@ function addon:SetupDefaultFilters()
 					desc = L["Select which first-level categories should be split by sub-categories."],
 					type = "multiselect",
 					order = 10,
-					values = {
-						[CLASS_TRADE_GOODS] = TRADE_GOODS,
-						[CLASS_CONSUMABLE] = CONSUMMABLE,
-						[CLASS_MISCELLANEOUS] = MISCELLANEOUS,
-						[CLASS_GEM] = GEM,
-						[CLASS_GLYPH] = GLYPH,
-						[CLASS_RECIPE] = RECIPE,
-					},
+					values = splitLabels,
 				},
 				mergeGems = {
 					name = L["Gems are trade goods"],

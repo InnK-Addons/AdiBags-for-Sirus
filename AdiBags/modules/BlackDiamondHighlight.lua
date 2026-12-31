@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 local _G = _G
@@ -7,7 +8,7 @@ local GetItemInfo = _G.GetItemInfo
 local GetItemQualityColor = _G.GetItemQualityColor
 local pairs = _G.pairs
 
-local mod = addon:NewModule("BlackDiamondHighlight", "AceEvent-3.0")
+local mod = addon:NewModule("BlackDiamondHighlight")
 mod.uiName = L["Black Diamond items"]
 mod.uiDesc = L["Highlight items with Black Diamonds in your bags"]
 
@@ -26,8 +27,8 @@ function mod:OnInitialize()
 end
 
 function mod:OnEnable()
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
+	self:Emit("AdiBags_UpdateAllButtons")
 end
 
 function mod:OnDisable()
@@ -111,7 +112,7 @@ function mod:GetOptions()
 			set = function(_, r, g, b, a)
 				local c = mod.db.profile.glowColor
 				c.r, c.g, c.b, c.a = r, g, b, a
-				mod:SendMessage("AdiBags_UpdateAllButtons")
+				mod:Emit("AdiBags_UpdateAllButtons")
 			end,
 		},
 	},

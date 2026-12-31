@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -33,7 +34,7 @@ local GetSlotId = addon.GetSlotId
 local GetBagSlotFromId = addon.GetBagSlotFromId
 local GetSlotTimeLeft = addon.GetSlotTimeLeft
 
-local mod = addon:NewModule("TidyBags", "AceEvent-3.0", "AceBucket-3.0")
+local mod = addon:NewModule("TidyBags")
 mod.uiName = L["Tidy bags"]
 mod.uiDesc =
 	L['Tidy your bags by clicking on the small "T" button at the top of the window. Incomplete stacks are merged and special bags are filled with matching items. With the bank open, T also gathers identical items into the window you clicked.']
@@ -68,37 +69,24 @@ local function ForceUnlock(reason)
 	end
 end
 
-local watchdog = CreateFrame("Frame")
-watchdog:Hide()
-local watchdogTimeout = 0
-local watchdogGraced
-watchdog:SetScript("OnUpdate", function(self, elapsed)
-	watchdogTimeout = watchdogTimeout - elapsed
-	if watchdogTimeout > 0 then
-		return
+local function Timeout()
+	if addon.globalLock then ForceUnlock("watchdog timeout") end
+end
+
+local function CheckLock()
+	if addon.globalLock and GetCursorInfo() then
+		mod:Timer("watchdog", TIDY_WATCHDOG_TIMEOUT, Timeout)
+	else
+		Timeout()
 	end
-	if not addon.globalLock then
-		self:Hide()
-		return
-	end
-	if GetCursorInfo() and not watchdogGraced then
-		watchdogGraced = true
-		watchdogTimeout = TIDY_WATCHDOG_TIMEOUT
-		return
-	end
-	self:Hide()
-	ForceUnlock("watchdog timeout")
-end)
+end
 
 local function ArmWatchdog()
-	watchdogTimeout = TIDY_WATCHDOG_TIMEOUT
-	watchdogGraced = nil
-	watchdog:Show()
+	mod:Timer("watchdog", TIDY_WATCHDOG_TIMEOUT, CheckLock)
 end
 
 local function DisarmWatchdog()
-	watchdog:Hide()
-	watchdogGraced = nil
+	mod:Cancel("watchdog")
 end
 
 function mod:OnInitialize()
@@ -127,15 +115,15 @@ function mod:OnEnable()
 	end
 	addon:HookBagFrameCreation(self, "OnBagFrameCreated")
 
-	self:RegisterMessage("AdiBags_InteractingWindowChanged")
-	self:RegisterMessage("AdiBags_ConfigChanged")
-	self:RegisterBucketMessage("AdiBags_BagUpdated", 0.2)
-	self:RegisterEvent("PLAYER_REGEN_DISABLED", "RefreshAllBags")
-	self:RegisterEvent("PLAYER_REGEN_ENABLED")
-	self:RegisterEvent("LOOT_CLOSED", "AutomaticTidy")
-	self:RegisterEvent("PLAYER_ENTERING_WORLD", "GlobalLockSafetyCheck")
-	self:RegisterEvent("PLAYER_UNGHOST", "GlobalLockSafetyCheck")
-	self:RegisterEvent("PLAYER_ALIVE", "GlobalLockSafetyCheck")
+	self:Listen("AdiBags_InteractingWindowChanged", "AdiBags_InteractingWindowChanged")
+	self:Listen("AdiBags_ConfigChanged", "AdiBags_ConfigChanged")
+	self:Listen("AdiBags_BagsUpdated", "AdiBags_BagUpdated")
+	self:On("PLAYER_REGEN_DISABLED", "RefreshAllBags")
+	self:On("PLAYER_REGEN_ENABLED", "PLAYER_REGEN_ENABLED")
+	self:On("LOOT_CLOSED", "AutomaticTidy")
+	self:On("PLAYER_ENTERING_WORLD", "GlobalLockSafetyCheck")
+	self:On("PLAYER_UNGHOST", "GlobalLockSafetyCheck")
+	self:On("PLAYER_ALIVE", "GlobalLockSafetyCheck")
 
 	for name, bag in pairs(bags) do
 		bag:ShowButton()
@@ -182,11 +170,13 @@ function mod:AdiBags_ConfigChanged(event, path)
 end
 
 function mod:AdiBags_InteractingWindowChanged(event, new, old)
-	if old == "BANKFRAME" and AnyBagRunning() then
-		DisarmWatchdog()
-		ForceUnlock(event)
-	elseif old == "BANKFRAME" or new == "BANKFRAME" then
-		self:RefreshAllBags(event)
+	if old == "BANKFRAME" or new == "BANKFRAME" then
+		if AnyBagRunning() then
+			DisarmWatchdog()
+			ForceUnlock(event)
+		else
+			self:RefreshAllBags(event)
+		end
 	end
 	if not new then
 		return self:AutomaticTidy(event)
@@ -198,7 +188,7 @@ function mod:OnBagFrameCreated(bag)
 end
 
 function mod:AutomaticTidy(event)
-	if not self.db.profile.autoTidy or InCombatLockdown() then
+	if not self.db.profile.autoTidy or InCombatLockdown() or addon:GetInteractingWindow() == "BANKFRAME" then
 		return
 	end
 	self:Debug("AutomaticTidy on", event)
@@ -209,7 +199,7 @@ end
 
 local wasLocked = {}
 local wasCached = {}
-function mod:AdiBags_BagUpdated(bagIds)
+function mod:AdiBags_BagUpdated(_, bagIds)
 	self:Debug("AdiBags_BagUpdated")
 	wipe(wasLocked)
 	wipe(wasCached)
@@ -270,7 +260,7 @@ end
 
 local function TidyButton_OnClick(button)
 	PlaySound("igMainMenuOptionCheckBoxOn")
-	addon:SendMessage("AdiBags_TidyBagsButtonClick")
+	addon:Emit("AdiBags_TidyBagsButtonClick")
 	return button.bag:Tidy()
 end
 
@@ -399,7 +389,7 @@ function bagProto:ProcessInternal()
 	self.running = nil
 	self:UpdateButton("ProcessInternal")
 	self:Debug("Done")
-	addon:SendMessage("AdiBags_TidyBags")
+	addon:Emit("AdiBags_TidyBags")
 end
 
 function bagProto:Process()
@@ -414,7 +404,6 @@ end
 
 local CanPutItemInContainer = addon.CanPutItemInContainer
 local GetItemFamily = addon.GetItemFamily
-local GetBagSlotFromId = addon.GetBagSlotFromId
 
 -- Memoization tables
 local itemMaxStackMemo = setmetatable({}, {

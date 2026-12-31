@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -10,7 +11,7 @@ local ipairs, pairs = _G.ipairs, _G.pairs
 local tonumber, strtrim = _G.tonumber, _G.strtrim
 --GLOBALS>
 
-local mod = addon:NewModule("SearchHighlight", "AceEvent-3.0")
+local mod = addon:NewModule("SearchHighlight")
 mod.uiName = L["Item search"]
 mod.uiDesc = L["Search bags by name, type, slot, quality, level or equipment set."]
 
@@ -109,6 +110,7 @@ local function ReadTooltip(item)
 	end
 	scanner:SetOwner(_G.UIParent, "ANCHOR_NONE")
 	scanner:ClearLines()
+	scanner.keystoneLink = nil
 	local lines = {}
 	if pcall(scanner.SetHyperlink, scanner, item.link) then
 		for i = 1, scanner:NumLines() do
@@ -138,8 +140,8 @@ local function ScanTooltip(button, item)
 	end
 end
 
-bags.enqueue, bags.cancel = addon:CreateWorkQueue(ScanTooltip)
-preview.enqueue, preview.cancel = addon:CreateWorkQueue(ScanTooltip)
+bags.enqueue, bags.cancel = addon:CreateWorkQueue(ScanTooltip, nil, mod)
+preview.enqueue, preview.cancel = addon:CreateWorkQueue(ScanTooltip, nil, mod)
 
 local function EquipmentSets()
 	local sets = {}
@@ -471,10 +473,10 @@ end
 
 function mod:OnEnable()
 	addon:HookBagFrameCreation(self, "OnBagFrameCreated")
-	self:RegisterMessage("AdiBags_PreviewFrameCreated", "OnPreviewFrameCreated")
-	self:RegisterMessage("AdiBags_PreviewOpened", "OnPreviewOpened")
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
-	self:RegisterEvent("EQUIPMENT_SETS_CHANGED")
+	self:Listen("AdiBags_PreviewFrameCreated", "OnPreviewFrameCreated")
+	self:Listen("AdiBags_PreviewOpened", "OnPreviewOpened")
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
+	self:On("EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SETS_CHANGED")
 	local module = addon:GetModule("Preview", true)
 	if module and module.frame then
 		self:OnPreviewFrameCreated(nil, module.frame)

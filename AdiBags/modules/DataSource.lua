@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -15,7 +16,7 @@ local tinsert = _G.tinsert
 local wipe = _G.wipe
 --GLOBALS>
 
-local mod = addon:NewModule("DataSource", "AceEvent-3.0", "AceBucket-3.0")
+local mod = addon:NewModule("DataSource")
 mod.uiName = L["LDB Plugin"]
 mod.uiDesc = L["Provides a LDB data source to be displayed by LDB display addons."]
 mod.cannotDisable = true
@@ -52,9 +53,9 @@ function mod:OnEnable()
 		LibStub("LibDataBroker-1.1"):NewDataObject(addonName, dataobj)
 		created = true
 	end
-	self:RegisterBucketEvent("BAG_UPDATE", 0.5, "Update")
-	self:RegisterEvent("BANKFRAME_OPENED")
-	self:RegisterEvent("BANKFRAME_CLOSED")
+	self:Listen("AdiBags_BagsUpdated", "Update")
+	self:On("BANKFRAME_OPENED", "BANKFRAME_OPENED")
+	self:On("BANKFRAME_CLOSED", "BANKFRAME_CLOSED")
 	self:Update()
 end
 

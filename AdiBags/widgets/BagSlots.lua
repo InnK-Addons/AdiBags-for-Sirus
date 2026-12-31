@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -67,15 +68,14 @@ local TOP_PADDING = addon.TOP_PADDING
 
 local EmptyBag
 do
-	local swapFrame = CreateFrame("Frame")
+	local swapFrame = {}
 	local otherBags = {}
 	local locked = {}
-	local timeout = 0
 	local currentBag, currentSlot, numSlots
 
 	function swapFrame:Done()
-		self:UnregisterAllEvents()
-		self:Hide()
+		addon.core:OffFor(self)
+		addon.core:Cancel(self)
 		currentBag = nil
 		wipe(locked)
 		addon:SetGlobalLock(false)
@@ -175,21 +175,12 @@ do
 			self:Done()
 			geterrorhandler()(msg)
 		elseif currentBag ~= nil then
-			timeout = 2
-			self:Show()
+			addon.core:Timer(self, 2, function() self:Done() end)
 		end
 	end
 
-	swapFrame:Hide()
-	swapFrame:SetScript("OnUpdate", function(self, elapsed)
-		if elapsed > timeout then
-			self:Done()
-		else
-			timeout = timeout - elapsed
-		end
-	end)
-
-	swapFrame:SetScript("OnEvent", function(self, event, bagOrSlot)
+	function swapFrame:OnEvent(event, bagOrSlot)
+		if currentBag == nil then return end
 		addon:Debug(event, bagOrSlot)
 		if event == "PLAYERBANKSLOTS_CHANGED" then
 			if bagOrSlot > 0 and bagOrSlot <= NUM_BANKGENERIC_SLOTS then
@@ -202,7 +193,11 @@ do
 		if not next(locked) then
 			self:Process()
 		end
-	end)
+	end
+
+	function addon:CancelBagSwap()
+		if currentBag then swapFrame:Done() end
+	end
 
 	function EmptyBag(bag)
 		if addon.globalLock or InCombatLockdown() then
@@ -220,8 +215,8 @@ do
 			tsort(otherBags)
 			currentBag, currentSlot, numSlots = bag, 0, GetContainerNumSlots(bag)
 			addon:SetGlobalLock(true)
-			swapFrame:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
-			swapFrame:RegisterEvent("BAG_UPDATE")
+			addon.core:OnFor(swapFrame, "PLAYERBANKSLOTS_CHANGED", "OnEvent")
+			addon.core:OnFor(swapFrame, "BAG_UPDATE", "OnEvent")
 			swapFrame:Process()
 		end
 	end
@@ -232,10 +227,6 @@ end
 --------------------------------------------------------------------------------
 
 local bagButtonClass, bagButtonProto = addon:NewClass("BagSlotButton", "Button", "ItemButtonTemplate")
-local AceEvent = LibStub("AceEvent-3.0")
-bagButtonProto.RegisterMessage = AceEvent.RegisterMessage
-bagButtonProto.UnregisterMessage = AceEvent.UnregisterMessage
-bagButtonProto.UnregisterAllMessages = AceEvent.UnregisterAllMessages
 
 function bagButtonProto:OnCreate(bag)
 	self.bag = bag
@@ -255,7 +246,6 @@ function bagButtonProto:OnCreate(bag)
 	self:SetScript("OnDragStart", self.OnDragStart)
 	self:SetScript("OnReceiveDrag", self.OnClick)
 	self:SetScript("OnClick", self.OnClick)
-	self:SetScript("OnEvent", self.OnEvent)
 	self.UpdateTooltip = self.OnEnter
 
 	self.Count = _G[self:GetName() .. "Count"]
@@ -272,6 +262,7 @@ function bagButtonProto:UpdateLock()
 end
 
 function bagButtonProto:Update()
+	self.pendingUpdate = nil
 	local icon = GetInventoryItemTexture("player", self.invSlot)
 	self.hasItem = not not icon
 	if self.hasItem then
@@ -297,23 +288,15 @@ function bagButtonProto:Update()
 end
 
 function bagButtonProto:OnShow()
-	self:RegisterEvent("BAG_UPDATE")
-	self:RegisterEvent("ITEM_LOCK_CHANGED")
-	self:RegisterMessage("AdiBags_GlobalLockChanged", "Update")
+	addon.core:OnFor(self, "BAG_UPDATE")
+	addon.core:OnFor(self, "ITEM_LOCK_CHANGED")
+	addon.core:ListenFor(self, "AdiBags_GlobalLockChanged", "Update")
 	self:Update()
 end
 
 function bagButtonProto:OnHide()
-	self:UnregisterAllEvents()
-	self:UnregisterAllMessages()
-end
-
-function bagButtonProto:OnEvent(event, ...)
-	if event == "BAG_UPDATE" then
-		self:BAG_UPDATE(event, ...)
-	elseif event == "ITEM_LOCK_CHANGED" then
-		self:ITEM_LOCK_CHANGED(event, ...)
-	end
+	addon.core:OffFor(self)
+	addon.core:UnlistenFor(self)
 end
 
 function bagButtonProto:OnEnter()
@@ -335,8 +318,6 @@ function bagButtonProto:OnLeave()
 	end
 end
 
-local pendingUpdate = {}
-
 function bagButtonProto:OnClick(button)
 	if self.hasItem and button == "RightButton" then
 		if not self.isEmpty then
@@ -346,14 +327,14 @@ function bagButtonProto:OnClick(button)
 		if not PutItemInBag(self.invSlot) and self.hasItem then
 			PickupBagFromSlot(self.invSlot)
 		end
-		pendingUpdate[self.invSlot] = true
+		self.pendingUpdate = true
 	end
 end
 
 function bagButtonProto:OnDragStart()
 	if self.hasItem then
 		PickupBagFromSlot(self.invSlot)
-		pendingUpdate[self.invSlot] = true
+		self.pendingUpdate = true
 	end
 end
 
@@ -364,7 +345,7 @@ function bagButtonProto:BAG_UPDATE(event, bag, ...)
 end
 
 function bagButtonProto:ITEM_LOCK_CHANGED(event, invSlot, containerSlot)
-	if not (containerSlot and invSlot == self.invSlot) or pendingUpdate[self.invSlot] then
+	if self.pendingUpdate or (not containerSlot and (not invSlot or invSlot == self.invSlot)) then
 		return self:Update()
 	end
 end
@@ -392,6 +373,7 @@ StaticPopupDialogs["ADIBAGS_CONFIRM_BUY_BANK_SLOT"] = {
 
 function bankButtonProto:OnClick(button)
 	if self.toPurchase then
+		if not self.slotCost then return end
 		PlaySound("igMainMenuOption")
 		StaticPopup_Show("ADIBAGS_CONFIRM_BUY_BANK_SLOT", nil, nil, self.slotCost)
 	else
@@ -403,27 +385,21 @@ function bankButtonProto:UpdateStatus()
 	local numSlots = GetNumBankSlots()
 	local bankSlot = self.bag - NUM_BAG_SLOTS
 	self.toPurchase = nil
+	self.slotCost = nil
 	if bankSlot <= numSlots then
 		SetItemButtonTextureVertexColor(self, 1, 1, 1)
 		self.tooltipText = BANK_BAG
 	else
 		SetItemButtonTextureVertexColor(self, 1, 0.1, 0.1)
-		local cost = GetBankSlotCost(bankSlot)
-		if bankSlot == numSlots + 1 then
-			self.slotCost = cost
-			self.tooltipText = strjoin(
-				"",
-				BANK_BAG_PURCHASE,
-				"\n",
-				COSTS_LABEL,
-				" ",
-				GetCoinTextureString(cost),
-				"\n",
-				L["Click to purchase"]
-			)
-			self.toPurchase = true
-		else
+		local cost = GetBankSlotCost(bankSlot - 1)
+		self.toPurchase = true
+		self.tooltipText = BANK_BAG_PURCHASE
+		if cost and cost >= 0 and cost < 999999999 then
 			self.tooltipText = strjoin("", BANK_BAG_PURCHASE, "\n", COSTS_LABEL, " ", GetCoinTextureString(cost))
+			if bankSlot == numSlots + 1 then
+				self.slotCost = cost
+				self.tooltipText = self.tooltipText .. "\n" .. L["Click to purchase"]
+			end
 		end
 	end
 end
@@ -434,25 +410,15 @@ function bankButtonProto:Update()
 end
 
 function bankButtonProto:PLAYERBANKSLOTS_CHANGED(event, bankSlot)
-	if bankSlot - NUM_BANKGENERIC_SLOTS == self.bag - NUM_BAG_SLOTS then
+	if bankSlot and bankSlot - NUM_BANKGENERIC_SLOTS == self.bag - NUM_BAG_SLOTS then
 		self:Update()
 	end
 end
 
-function bankButtonProto:OnEvent(event, ...)
-	if event == "PLAYERBANKSLOTS_CHANGED" then
-		self:PLAYERBANKSLOTS_CHANGED(event, ...)
-	elseif event == "PLAYERBANKBAGSLOTS_CHANGED" or event == "PLAYER_MONEY" then
-		self:UpdateStatus()
-	else
-		bagButtonProto.OnEvent(self, event, ...)
-	end
-end
-
 function bankButtonProto:OnShow()
-	self:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
-	self:RegisterEvent("PLAYERBANKBAGSLOTS_CHANGED")
-	self:RegisterEvent("PLAYER_MONEY")
+	addon.core:OnFor(self, "PLAYERBANKSLOTS_CHANGED")
+	addon.core:OnFor(self, "PLAYERBANKBAGSLOTS_CHANGED", "UpdateStatus")
+	addon.core:OnFor(self, "PLAYER_MONEY", "UpdateStatus")
 	bagButtonProto.OnShow(self)
 end
 
@@ -460,15 +426,20 @@ end
 -- Backpack bag panel scripts
 --------------------------------------------------------------------------------
 
+local Panel_ConfigChanged
+
 local function Panel_OnShow(self)
+	addon.core:ListenFor(self, "AdiBags_ConfigChanged", Panel_ConfigChanged)
+	Panel_ConfigChanged(self, nil, "skin")
 	PlaySound(self.openSound)
-	addon:SendMessage("AdiBags_FiltersChanged", true)
+	addon:Emit("AdiBags_FiltersChanged", true)
 end
 
 local function Panel_OnHide(self)
+	addon.core:UnlistenFor(self)
 	PlaySound(self.closeSound)
-	addon:SendMessage("AdiBags_FiltersChanged", true)
-	addon:SendMessage("AdiBags_BagSwapPanelClosed", true)
+	addon:Emit("AdiBags_FiltersChanged", true)
+	addon:Emit("AdiBags_BagSwapPanelClosed", true)
 end
 
 local function Panel_UpdateSkin(self)
@@ -483,7 +454,7 @@ local function Panel_UpdateSkin(self)
 	end
 end
 
-local function Panel_ConfigChanged(self, event, name)
+function Panel_ConfigChanged(self, event, name)
 	if strsplit(".", name) == "skin" then
 		return Panel_UpdateSkin(self)
 	end
@@ -529,7 +500,6 @@ function addon:CreateBagSlotPanel(container, name, bags, isBank)
 	self:SetWidth(x + BAG_INSET)
 	self:SetHeight(BAG_INSET + TOP_PADDING + ITEM_SIZE)
 
-	LibStub("AceEvent-3.0").RegisterMessage(self:GetName(), "AdiBags_ConfigChanged", Panel_ConfigChanged, self)
 	Panel_UpdateSkin(self)
 
 	return self

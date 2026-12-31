@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -11,7 +12,7 @@ local pcall = _G.pcall
 
 local ARROW_TEXTURE = [[Interface\AddOns\AdiBags\assets\UpgradeArrow]]
 
-local mod = addon:NewModule("UpgradeIndicator", "AceEvent-3.0")
+local mod = addon:NewModule("UpgradeIndicator")
 mod.uiName = L["Upgradeable items"]
 mod.uiDesc = L["Display an arrow on items that can still be upgraded."]
 
@@ -51,7 +52,8 @@ local function UpdateArrowLayout()
 	local settings = mod.db.profile
 	for _, arrow in pairs(arrows) do
 		arrow:SetSize(settings.size, settings.size)
-		arrow:ClearAndSetPoint(settings.anchor, arrow:GetParent(), settings.offsetX, settings.offsetY)
+		arrow:ClearAllPoints()
+		arrow:SetPoint(settings.anchor, arrow:GetParent(), settings.offsetX, settings.offsetY)
 	end
 end
 
@@ -66,8 +68,8 @@ local function CreateArrow(button)
 end
 
 function mod:OnEnable()
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
-	self:SendMessage("AdiBags_UpdateAllButtons")
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
+	self:Emit("AdiBags_UpdateAllButtons")
 	UpdateArrowLayout()
 end
 

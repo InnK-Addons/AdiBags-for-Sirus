@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -18,7 +19,6 @@ local GetContainerNumSlots = _G.GetContainerNumSlots
 local GetCursorInfo = _G.GetCursorInfo
 local GetItemFamily = _G.GetItemFamily
 local GetItemInfo = _G.GetItemInfo
-local GetItemInfoInstant = _G.GetItemInfoInstant
 local GetMerchantItemLink = _G.GetMerchantItemLink
 local ipairs = _G.ipairs
 local KEYRING_CONTAINER = _G.KEYRING_CONTAINER
@@ -164,7 +164,7 @@ end
 --------------------------------------------------------------------------------
 
 local containerClass, containerProto, containerParentProto =
-	addon:NewClass("Container", "LayeredRegion", "AceEvent-3.0", "AceBucket-3.0")
+	addon:NewClass("Container", "LayeredRegion")
 
 function addon:CreateContainerFrame(...)
 	return containerClass:Create(...)
@@ -432,13 +432,14 @@ function containerProto:OnCreate(name, bagIds, isBank)
 	self:UpdateSkin()
 	self.paused = true
 	self.forceLayout = true
+end
 
-	-- Register persitent listeners
-	local name = self:GetName()
-	local RegisterMessage = LibStub("AceEvent-3.0").RegisterMessage
-	RegisterMessage(name, "AdiBags_FiltersChanged", self.FiltersChanged, self)
-	RegisterMessage(name, "AdiBags_LayoutChanged", self.LayoutChanged, self)
-	RegisterMessage(name, "AdiBags_ConfigChanged", self.ConfigChanged, self)
+function containerProto:BindContainer()
+	addon.core:ListenFor(self, "AdiBags_FiltersChanged", "FiltersChanged")
+	addon.core:ListenFor(self, "AdiBags_LayoutChanged", "LayoutChanged")
+	addon.core:ListenFor(self, "AdiBags_ConfigChanged", "ConfigChanged")
+	self:UpdateSkin()
+	self.filtersChanged = true
 end
 
 function containerProto:ToString()
@@ -449,7 +450,7 @@ end
 -- Scripts & event handlers
 --------------------------------------------------------------------------------
 
-function containerProto:BagsUpdated(bagIds)
+function containerProto:BagsUpdated(_, bagIds)
 	for bag in pairs(bagIds) do
 		if self.bagIds[bag] then
 			self:UpdateContent(bag)
@@ -495,10 +496,24 @@ function containerProto:ConfigChanged(event, name)
 	end
 end
 
+function containerProto:ITEM_LOCK_CHANGED(_, bag, slot)
+	local id = GetSlotId(bag, slot)
+	local button = id and self.buttons[id]
+	if button and button:IsVisible() then
+		if button:IsStack() then
+			button:Update()
+		else
+			button:UpdateLock(true)
+		end
+	end
+end
+
 function containerProto:OnShow()
 	PlaySound(self.isBank and "igMainMenuOpen" or "igBackPackOpen")
-	self:RegisterEvent("EQUIPMENT_SWAP_PENDING", "PauseUpdates")
-	self:RegisterEvent("EQUIPMENT_SWAP_FINISHED", "ResumeUpdates")
+	self:BindContainer()
+	addon.core:OnFor(self, "ITEM_LOCK_CHANGED")
+	addon.core:OnFor(self, "EQUIPMENT_SWAP_PENDING", "PauseUpdates")
+	addon.core:OnFor(self, "EQUIPMENT_SWAP_FINISHED", "ResumeUpdates")
 	self:ResumeUpdates()
 	containerParentProto.OnShow(self)
 end
@@ -507,9 +522,8 @@ function containerProto:OnHide()
 	containerParentProto.OnHide(self)
 	PlaySound(self.isBank and "igMainMenuClose" or "igBackPackClose")
 	self:PauseUpdates()
-	self:UnregisterAllEvents()
-	self:UnregisterAllMessages()
-	self:UnregisterAllBuckets()
+	addon.core:OffFor(self)
+	addon.core:UnlistenFor(self)
 end
 
 function containerProto:ResumeUpdates()
@@ -517,7 +531,7 @@ function containerProto:ResumeUpdates()
 		return
 	end
 	self.paused = false
-	self.bagUpdateBucket = self:RegisterBucketMessage("AdiBags_BagUpdated", 0.2, "BagsUpdated")
+	addon.core:ListenFor(self, "AdiBags_BagsUpdated", "BagsUpdated")
 	self:Debug("ResumeUpdates")
 	for bag in pairs(self.bagIds) do
 		self:UpdateContent(bag)
@@ -535,7 +549,7 @@ function containerProto:PauseUpdates()
 		return
 	end
 	self:Debug("PauseUpdates")
-	self:UnregisterBucket(self.bagUpdateBucket, true)
+	addon.core:UnlistenFor(self, "AdiBags_BagsUpdated")
 	self.paused = true
 end
 
@@ -701,21 +715,23 @@ end
 
 local GetDistinctItemID = addon.GetDistinctItemID
 local IsValidItemLink = addon.IsValidItemLink
+local ReadItemInfo = addon.ReadItemInfo
 
 local pendingItems = {}
-local itemInfoFrame = CreateFrame("Frame")
-itemInfoFrame:RegisterCustomEvent("GET_ITEM_INFO_RECEIVED")
-itemInfoFrame:SetScript("OnEvent", function(_, _, itemId, success)
-	local bags = pendingItems[itemId]
-	if bags then
-		pendingItems[itemId] = nil
-		if success then
-			for bag in pairs(bags) do
-				addon:SendMessage("AdiBags_BagUpdated", bag)
+function addon:BindContainerEvents()
+	wipe(pendingItems)
+	self.core:On("GET_ITEM_INFO_RECEIVED", function(_, itemId, success)
+		local bags = pendingItems[itemId]
+		if bags then
+			pendingItems[itemId] = nil
+			if success then
+				for bag in pairs(bags) do
+					self:Emit("AdiBags_BagUpdated", bag)
+				end
 			end
 		end
-	end
-end)
+	end)
+end
 
 local function WaitForItem(itemId, bag)
 	local bags = pendingItems[itemId]
@@ -753,7 +769,10 @@ function containerProto:UpdateContent(bag)
 		else
 			-- ✅ Normal item handling logic
 			local _, itemCount, _, _, _, _, link = GetContainerItemInfo(bag, slot)
-			if not itemId or (link and IsValidItemLink(link)) then
+			if itemId and not link then
+				link = _G.GetContainerItemLink(bag, slot) or select(2, GetItemInfo(itemId))
+			end
+			if not itemId or IsValidItemLink(link) then
 				local slotData = content[slot]
 				if not slotData then
 					slotData = {
@@ -768,7 +787,6 @@ function containerProto:UpdateContent(bag)
 				end
 
 				local count
-				local isKeystoneLink = link and link:find("keystone:")
 				if link then
 					count = itemCount or 0
 				else
@@ -782,25 +800,9 @@ function containerProto:UpdateContent(bag)
 					slotData.count = count
 					slotData.link = link
 					slotData.itemId = itemId
-					local name, quality, iLevel, reqLevel, class, subclass, maxStack, equipSlot, texture, vendorPrice
-					local classID, subclassID
-					if link then
-						if isKeystoneLink and itemId then
-							name, _, quality, iLevel, reqLevel, class, subclass, maxStack, equipSlot, texture, vendorPrice =
-								GetItemInfo(itemId)
-						else
-							name, _, quality, iLevel, reqLevel, class, subclass, maxStack, equipSlot, texture, vendorPrice =
-								GetItemInfo(link)
-						end
-						classID, subclassID = select(6, GetItemInfoInstant(itemId or link))
-						if not name and itemId then
-							WaitForItem(itemId, bag)
-						end
+					if not ReadItemInfo(slotData) and itemId then
+						WaitForItem(itemId, bag)
 					end
-					slotData.name, slotData.quality, slotData.iLevel, slotData.reqLevel, slotData.class, slotData.subclass, slotData.equipSlot, slotData.texture, slotData.vendorPrice =
-						name, quality, iLevel, reqLevel, class, subclass, equipSlot, texture, vendorPrice
-					slotData.classID, slotData.subclassID = classID, subclassID
-					slotData.maxStack = maxStack or (link and 1 or 0)
 					added[slotData.slotId] = slotData
 				elseif slotData.count ~= count then
 					local maxStack = slotData.maxStack
@@ -998,7 +1000,7 @@ function containerProto:UpdateButtons()
 	self:Debug("UpdateButtons")
 
 	local added, removed, changed = self.added, self.removed, self.changed
-	self:SendMessage("AdiBags_PreContentUpdate", self, added, removed, changed)
+	addon:Emit("AdiBags_PreContentUpdate", self, added, removed, changed)
 
 	--[===[@debug@
 	local numAdded, numRemoved, numChanged = 0, 0, 0
@@ -1012,14 +1014,14 @@ function containerProto:UpdateButtons()
 	end
 
 	if next(added) then
-		self:SendMessage("AdiBags_PreFilter", self)
+		addon:Emit("AdiBags_PreFilter", self)
 		for slotId, slotData in pairs(added) do
 			self:DispatchItem(slotData)
 			--[===[@debug@
 			numAdded = numAdded + 1
 			--@end-debug@]===]
 		end
-		self:SendMessage("AdiBags_PostFilter", self)
+		addon:Emit("AdiBags_PostFilter", self)
 	end
 
 	-- Just push the buttons into dirtyButtons
@@ -1032,7 +1034,7 @@ function containerProto:UpdateButtons()
 	end
 
 	UpdateDirtyStacks(self)
-	self:SendMessage("AdiBags_PostContentUpdate", self, added, removed, changed)
+	addon:Emit("AdiBags_PostContentUpdate", self, added, removed, changed)
 
 	--[===[@debug@
 	self:Debug(numRemoved, 'slot(s) removed', numAdded, 'slot(s) added and', numChanged, 'slot(s) changed')
@@ -1047,7 +1049,7 @@ function containerProto:RedispatchAllItems()
 	self:UpdateButtons()
 	if self.filtersChanged then
 		self:Debug("RedispatchAllItems")
-		self:SendMessage("AdiBags_PreFilter", self)
+		addon:Emit("AdiBags_PreFilter", self)
 		local swept = self.sweptButtonsPool or {}
 		self.sweptButtonsPool = swept
 		wipe(swept)
@@ -1063,7 +1065,7 @@ function containerProto:RedispatchAllItems()
 		self.sweptButtons = nil
 		UpdateDirtyStacks(self)
 		wipe(swept)
-		self:SendMessage("AdiBags_PostFilter", self)
+		addon:Emit("AdiBags_PostFilter", self)
 		self.filtersChanged = nil
 	end
 end
@@ -1274,6 +1276,6 @@ function containerProto:LayoutSections(cleanLevel)
 	self:Debug("LayoutSections: done, layout is", dirtyLayout and "dirty" or "clean")
 	if self.dirtyLayout ~= dirtyLayout then
 		self.dirtyLayout = dirtyLayout
-		self:SendMessage("AdiBags_ContainerLayoutDirty", self, dirtyLayout)
+		addon:Emit("AdiBags_ContainerLayoutDirty", self, dirtyLayout)
 	end
 end

@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -12,7 +13,7 @@ local type = _G.type
 local wipe = _G.wipe
 --GLOBALS>
 
-local mod = addon:NewModule("CustomCategories", "AceEvent-3.0")
+local mod = addon:NewModule("CustomCategories")
 mod.uiName = L["Custom categories"]
 mod.uiDesc = L["Create your own section categories and choose where they appear in your bags."]
 
@@ -66,7 +67,7 @@ function mod:ApplyChanges()
 	if self:IsEnabled() then
 		ReleaseCategories()
 		ApplyCategories()
-		self:SendMessage("AdiBags_LayoutChanged")
+		self:Emit("AdiBags_LayoutChanged")
 	end
 	self:UpdateOptions()
 end

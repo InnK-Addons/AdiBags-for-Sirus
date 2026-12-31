@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -106,7 +107,7 @@ function anchorProto:StartMoving()
 	else
 		target:StartMoving()
 	end
-	self.corner:Show()
+	if not addon.db.profile.hideAnchor then self.corner:Show() end
 	if self.OnMovingStarted then
 		self:OnMovingStarted()
 	end

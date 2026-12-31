@@ -1,4 +1,5 @@
 local addonName, addon = ...
+if not addon.core then return end
 local L = addon.L
 
 --<GLOBALS
@@ -6,7 +7,6 @@ local _G = _G
 local C_Heirloom = _G.C_Heirloom
 local C_MountJournal = _G.C_MountJournal
 local C_PetJournal = _G.C_PetJournal
-local C_Timer = _G.C_Timer
 local C_ToyBox = _G.C_ToyBox
 local CreateFrame = _G.CreateFrame
 local pairs = _G.pairs
@@ -74,7 +74,7 @@ addon.IsCollectionCollected = IsCollected
 -- Badge on already collected items
 --------------------------------------------------------------------------------
 
-local mod = addon:NewModule("CollectionBadges", "AceEvent-3.0")
+local mod = addon:NewModule("CollectionBadges")
 mod.uiName = L["Collection badges"]
 mod.uiDesc = L["Mark mounts, companions, toys and heirlooms you have already collected."]
 
@@ -97,7 +97,8 @@ local function UpdateBadgeLayout()
 	local settings = mod.db.profile
 	for _, badge in pairs(badges) do
 		badge:SetSize(settings.size, settings.size)
-		badge:ClearAndSetPoint(settings.anchor, badge:GetParent(), settings.offsetX, settings.offsetY)
+		badge:ClearAllPoints()
+		badge:SetPoint(settings.anchor, badge:GetParent(), settings.offsetX, settings.offsetY)
 	end
 end
 
@@ -111,8 +112,20 @@ local function CreateBadge(button)
 	return badge
 end
 
+local function RefreshCollectionStates()
+	wipe(collectedStates)
+	mod:Timer("collection", 0.3, function() addon:RefreshButtonModule(mod) end)
+end
+
 function mod:OnEnable()
-	self:RegisterMessage("AdiBags_UpdateButton", "UpdateButton")
+	wipe(collectedStates)
+	for _, event in ipairs({
+		"COMPANION_LEARNED", "COMPANION_UNLEARNED", "COMPANION_UPDATE",
+		"PET_JOURNAL_LIST_UPDATE", "TOYS_UPDATED", "HEIRLOOMS_UPDATED",
+	}) do
+		self:On(event, RefreshCollectionStates)
+	end
+	self:Listen("AdiBags_UpdateButton", "UpdateButton")
 	addon:RefreshButtonModule(self)
 	UpdateBadgeLayout()
 end
@@ -192,33 +205,6 @@ function mod:GetOptions()
 	},
 		addon:GetOptionHandler(self)
 end
-
---------------------------------------------------------------------------------
--- Collection state refresh
---------------------------------------------------------------------------------
-
-local refreshScheduled
-
-local function RefreshCollectionStates()
-	wipe(collectedStates)
-	if refreshScheduled then
-		return
-	end
-	refreshScheduled = true
-	C_Timer:After(0.3, function()
-		refreshScheduled = nil
-		addon:RefreshButtonModule(mod)
-	end)
-end
-
-local stateFrame = CreateFrame("Frame")
-stateFrame:RegisterEvent("COMPANION_LEARNED")
-stateFrame:RegisterEvent("COMPANION_UNLEARNED")
-stateFrame:RegisterEvent("COMPANION_UPDATE")
-stateFrame:RegisterCustomEvent("PET_JOURNAL_LIST_UPDATE")
-stateFrame:RegisterCustomEvent("TOYS_UPDATED")
-stateFrame:RegisterCustomEvent("HEIRLOOMS_UPDATED")
-stateFrame:SetScript("OnEvent", RefreshCollectionStates)
 
 --------------------------------------------------------------------------------
 -- Collections filter
