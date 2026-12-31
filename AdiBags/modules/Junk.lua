@@ -58,14 +58,17 @@ local cache = setmetatable({}, {
 
 function mod:OnInitialize()
 	self.db = addon.db:RegisterNamespace(self.moduleName, DEFAULTS)
+end
+
+function mod:UpgradeProfile()
 	prefs = self.db.profile
+	wipe(cache)
 end
 
 function mod:OnEnable()
-	prefs = self.db.profile
+	self:UpgradeProfile()
 	if self.BindScrap then self:BindScrap() end
 	self:Listen("AdiBags_OverrideFilter", "AdiBags_OverrideFilter")
-	wipe(cache)
 
 	addon.filterProto.OnEnable(self)
 end

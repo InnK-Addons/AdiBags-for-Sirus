@@ -3,7 +3,7 @@
 ## Notes: Organizes your bags and bank by category on Sirus Reborn.
 ## Notes-ruRU: Раскладывает предметы в сумках и банке по категориям на Sirus Reborn.
 ## Author: Adirelle, Sattva, |cffA335EEAccidev|r
-## Version: 2.7.8-Sirus
+## Version: 2.7.9-Sirus
 ## X-InnK: 1
 ## X-InnK-Name: AdiBags
 ## SavedVariables: AdiBagsDB

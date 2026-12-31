@@ -21,7 +21,6 @@ local NUM_CONTAINER_FRAMES = _G.NUM_CONTAINER_FRAMES
 local pairs = _G.pairs
 local pcall = _G.pcall
 local strmatch = _G.strmatch
-local strsplit = _G.strsplit
 local tinsert = _G.tinsert
 local tsort = _G.table.sort
 local type = _G.type
@@ -407,6 +406,11 @@ function addon:ConfigChanged(vars)
 	--[===[@debug@
 	self:Debug('ConfigChanged', DebugTable(vars))
 	--@end-debug@]===]
+	for _, bag in self:IterateDefinedBags() do
+		if vars["bags." .. bag.bagName] then
+			bag:SetEnabledState(self.db.profile.bags[bag.bagName])
+		end
+	end
 	if vars.enabled then
 		if self.db.profile.enabled then
 			self:Enable()
@@ -422,15 +426,6 @@ function addon:ConfigChanged(vars)
 		for name in pairs(vars) do
 			if strmatch(name, "virtualStacks") then
 				return self:Emit("AdiBags_FiltersChanged")
-			elseif strmatch(name, "bags%.") then
-				local _, bagName = strsplit(".", name)
-				local bag = self:GetModule(bagName)
-				local enabled = self.db.profile.bags[bagName]
-				if enabled and not bag:IsEnabled() then
-					bag:Enable()
-				elseif not enabled and bag:IsEnabled() then
-					bag:Disable()
-				end
 			elseif strmatch(name, "rowWidth") then
 				return self:Emit("AdiBags_LayoutChanged")
 			elseif strmatch(name, "^skin%.font") then
